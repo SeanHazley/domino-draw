@@ -1,0 +1,24 @@
+{
+  "name": "domino-draw",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5173 --open",
+    "build": "vite build && node scripts/build-standalone.mjs",
+    "build:web": "vite build",
+    "preview": "vite preview",
+    "test:standalone": "node scripts/verify-standalone.mjs",
+    "test:puzzles": "node scripts/test-puzzles.mjs",
+    "test:orbs": "node scripts/verify-orbs.mjs",
+    "test:launch": "node scripts/verify-launch.mjs"
+  },
+  "dependencies": {
+    "cannon-es": "^0.20.0",
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "playwright": "^1.63.0",
+    "vite": "^7.1.0"
+  }
+}

@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Domino Draw</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%2314100e'/><rect x='10' y='6' width='12' height='20' rx='2' fill='%23f3ead3'/><rect x='12' y='15' width='8' height='1.5' fill='%2314100e'/></svg>" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Figtree:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <div id="file-warning" hidden>
+      <div>
+        <h2>Open the standalone game</h2>
+        <p>This file is the developer page shell and cannot load Three.js from <code>file://</code>.</p>
+        <p>To play, double-click <strong>Domino Draw.html</strong> instead.</p>
+        <p>For development, run <code>npm run dev</code> and open <a href="http://127.0.0.1:5173/">http://127.0.0.1:5173/</a>.</p>
+      </div>
+    </div>
+    <canvas id="view"></canvas>
+
+    <div id="title-screen" class="title-screen" role="dialog" aria-modal="true" aria-labelledby="title-screen-heading">
+      <div class="title-scenery" aria-hidden="true">
+        <span class="title-glow"></span>
+        <span class="title-tile tile-a"></span>
+        <span class="title-tile tile-b"></span>
+        <span class="title-tile tile-c"></span>
+        <span class="title-tile tile-d"></span>
+        <span class="title-tile tile-e"></span>
+      </div>
+      <div class="title-content">
+        <div class="title-domino" aria-hidden="true"></div>
+        <div class="title-kicker">Limited-tile puzzle cascade</div>
+        <h2 id="title-screen-heading">Domino Draw</h2>
+        <button type="button" id="btn-title-start" class="title-start">
+          <span>Click to Start</span>
+          <span class="title-start-arrow" aria-hidden="true">→</span>
+        </button>
+        <small>Draw &nbsp;·&nbsp; Tip &nbsp;·&nbsp; Press the button</small>
+      </div>
+    </div>
+
+    <div id="main-menu" class="menu-overlay" role="dialog" aria-modal="true" aria-labelledby="menu-title" hidden>
+      <div class="menu-shell">
+        <header class="menu-header">
+          <div class="menu-brand-mark" aria-hidden="true"></div>
+          <div>
+            <div class="menu-kicker">Limited-tile puzzle cascade</div>
+            <h2 id="menu-title">Domino Draw</h2>
+          </div>
+        </header>
+        <div class="menu-copy">
+          <p>Each world is a button puzzle. You get a limited stack of tiles, plus stone lines already on the map. Tip a falling tile onto the button. Orbs are bonus score when a falling tile hits them.</p>
+          <span>Area select</span>
+        </div>
+        <div id="level-select" class="level-select" role="radiogroup" aria-label="Choose an area"></div>
+        <div id="garden-puzzles" class="garden-puzzles">
+          <div class="menu-copy">
+            <p id="area-puzzles-intro"></p>
+            <span>Puzzles</span>
+          </div>
+          <div id="sublevel-select" class="sublevel-select" role="radiogroup" aria-label="Area puzzles"></div>
+        </div>
+        <footer class="menu-footer">
+          <div class="menu-tip"><kbd>Pen</kbd> draw &nbsp; <kbd>Click</kbd> topple &nbsp; <kbd>Button</kbd> wins &nbsp; <kbd>Orbs</kbd> bonus</div>
+          <button type="button" id="btn-play-level" class="play-level">Play Terrace Garden</button>
+        </footer>
+      </div>
+    </div>
+
+    <div id="pause-menu" class="pause-overlay" role="dialog" aria-modal="true" aria-labelledby="pause-title" hidden>
+      <div class="pause-card">
+        <div class="pause-kicker">Domino Draw</div>
+        <h2 id="pause-title">Paused</h2>
+        <p>Your domino run is waiting right where you left it.</p>
+        <div class="pause-actions">
+          <button type="button" id="btn-resume" class="pause-resume">Resume</button>
+          <button type="button" id="btn-pause-restart" class="pause-main-menu">Restart level</button>
+          <button type="button" id="btn-main-menu" class="pause-main-menu">Main menu</button>
+        </div>
+        <small>Press <kbd>Esc</kbd> to resume</small>
+      </div>
+    </div>
+
+    <aside id="panel">
+      <header class="brand">
+        <div class="brand-mark" aria-hidden="true"></div>
+        <div>
+          <h1>Domino Draw</h1>
+          <p class="tag" id="puzzle-tag">Draw a path. Tiles stand up instantly.</p>
+        </div>
+        <button type="button" id="btn-menu" class="level-menu-button" title="Area select" aria-label="Open area select">
+          <svg width="17" height="17" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <rect x="2" y="2" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.4"/>
+            <rect x="9.5" y="2" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.4"/>
+            <rect x="2" y="9.5" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.4"/>
+            <rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1" stroke="currentColor" stroke-width="1.4"/>
+          </svg>
+        </button>
+      </header>
+
+      <section id="puzzle-brief" hidden>
+        <div class="section-label">Puzzle</div>
+        <p class="hint" id="puzzle-objective"></p>
+        <p class="hint orb-hint">Orbs only count when a falling tile hits them. They are bonus score.</p>
+      </section>
+
+      <section>
+        <div class="section-label">Tool</div>
+        <div class="mode-switch" role="tablist" aria-label="Interaction mode">
+          <button type="button" id="mode-camera" class="active" role="tab" aria-selected="true">
+            <span class="ico" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                <path d="M4.5 8V3.7a1 1 0 0 1 2 0V6m0-2.7a1 1 0 0 1 2 0V6m0-2.2a1 1 0 0 1 2 0v2.5m0-1.5a1 1 0 0 1 2 0v3.7c0 2.8-1.8 4.5-4.5 4.5H7c-1.5 0-2.6-.7-3.4-1.9L2.1 8.8a1.1 1.1 0 0 1 1.7-1.3L4.5 8z" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+            Hand
+          </button>
+          <button type="button" id="mode-pen" role="tab" aria-selected="false">
+            <span class="ico" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                <path d="M3 13l.8-3.2L11.5 2.1a1.5 1.5 0 0 1 2.1 2.1L6.2 12.2 3 13z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+              </svg>
+            </span>
+            Pen
+          </button>
+        </div>
+        <p class="hint" id="mode-hint">Click a tile to tip it. Drag to orbit, right-drag pans, scroll zooms.</p>
+      </section>
+
+      <section>
+        <div class="section-label">Tiles</div>
+        <div class="swatches" id="color-swatches"></div>
+        <div class="actions">
+          <button type="button" id="btn-tip" class="primary">Tip first</button>
+          <button type="button" id="btn-undo">Undo</button>
+          <button type="button" id="btn-clear">Clear</button>
+        </div>
+        <div class="run-actions">
+          <button type="button" id="btn-reset-run" class="restart-level" title="Stand every tile back up and keep your lines (R)">Reset run</button>
+          <button type="button" id="btn-restart" class="restart-level" title="Remove your lines and start the level over (Shift+R)">Restart level</button>
+        </div>
+      </section>
+
+      <footer class="stats">
+        <span><strong id="stat-tiles">0</strong> stock</span>
+        <span class="dot"></span>
+        <span><strong id="stat-lines">0</strong> lines</span>
+        <span class="dot"></span>
+        <span><strong id="stat-score">0</strong> score</span>
+      </footer>
+    </aside>
+
+    <div id="hud" aria-live="polite">
+      <div class="hud-stock">
+        <span class="hud-label">Tiles left</span>
+        <strong id="hud-stock">0 / 0</strong>
+        <div class="stock-track" aria-hidden="true"><i id="stock-fill"></i></div>
+      </div>
+      <div class="hud-score">
+        <span class="hud-label">Score</span>
+        <strong id="hud-score">0</strong>
+      </div>
+      <div class="orb-pips" id="orb-pips" aria-label="Orbs collected">
+        <span class="orb-pip" data-index="0"></span>
+        <span class="orb-pip" data-index="1"></span>
+        <span class="orb-pip" data-index="2"></span>
+      </div>
+      <div class="hud-best">Best <strong id="stat-best">0</strong></div>
+    </div>
+
+    <div id="complete-banner" hidden>
+      <div class="complete-kicker">Puzzle complete</div>
+      <h2 id="complete-title">Nice run</h2>
+      <p id="complete-score">0</p>
+      <div class="orb-pips" id="complete-orbs"></div>
+      <div class="complete-actions">
+        <button type="button" id="btn-complete-next" class="complete-next">Next puzzle</button>
+        <button type="button" id="btn-complete-retry">Retry</button>
+        <button type="button" id="btn-complete-stay">Keep playing</button>
+      </div>
+    </div>
+
+    <div id="toast" hidden></div>
+    <div id="keys">
+      <span><kbd>Tab</kbd> tool</span>
+      <span><kbd>WASD</kbd> look</span>
+      <span><kbd>F</kbd> frame</span>
+      <span><kbd>Space</kbd> tip</span>
+      <span><kbd>Z</kbd> undo</span>
+      <span><kbd>R</kbd> reset run</span>
+      <span><kbd>Shift R</kbd> restart</span>
+      <span><kbd>Esc</kbd> pause</span>
+    </div>
+
+    <script>
+      if (location.protocol === "file:" && !window.__DOMINO_STANDALONE__) {
+        document.getElementById("file-warning").hidden = false;
+      }
+    </script>
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
