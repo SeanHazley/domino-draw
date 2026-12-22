@@ -2,12 +2,13 @@ import * as THREE from "three";
 import * as CANNON from "cannon-es";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Sky } from "three/addons/objects/Sky.js";
-import { ENVIRONMENTS, envById } from "./environments.js";
-import { TILE, createDomino, disposeDomino } from "./domino.js";
+import { envById } from "./environments.js";
+import { ORB_GLOW } from "./builder.js";
+import { TILE, TileBatch, createDomino, disposeDomino } from "./domino.js";
 import { placeSound, tipSound, clearSound, collectSound, winSound, buttonSound, fireworkSound, trapSound, switchSound, clackSound, deadSound } from "./audio.js";
 import { Celebration } from "./celebrate.js";
+import { Pacer } from "./pace.js";
 import {
-  FIRST_AREA_ID,
   puzzleById,
   evaluatePuzzle,
   orbsForLevel,
@@ -29,6 +30,9 @@ const blendTarget = new THREE.Quaternion();
 
 /** Physics always advances in steps of this size, whatever the frame rate. */
 const STEP = 1 / 60;
+
+/** Shortest gap between drawn frames, in ms, while nothing is happening. */
+const IDLE_FRAME = 30;
 
 // --- Drawing feel -------------------------------------------------------
 /** Pressing within this distance of a standing tile continues from it. */
@@ -85,12 +89,13 @@ function inRadius(point, zone) {
 }
 
 export class Game {
-  constructor(canvas, onStats) {
+  /** `start` is the level to open with. */
+  constructor(canvas, onStats, start) {
     this.canvas = canvas;
     this.onStats = onStats;
     this.mode = "camera";
     this.color = "ivory";
-    this.envId = ENVIRONMENTS[0].id;
+    this.envId = start.areaId;
     this.puzzleId = null;
     this.level = null;
     this.maxDraw = 0;
@@ -115,11 +120,20 @@ export class Game {
 
     this.scene = new THREE.Scene();
     this.clock = new THREE.Clock();
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, preserveDrawingBuffer: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: false, powerPreference: "high-performance" });
+    // Asking for shader errors stalls startup, so only do it while developing.
+    this.renderer.debug.checkShaderErrors = Boolean(import.meta.env?.DEV);
+    this.pacer = new Pacer(this.renderer);
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Shadows are redrawn only when something that casts one has moved.
+    this.renderer.shadowMap.autoUpdate = false;
+    this.ready = false;
+    this.redraw = true;
+    this.lastTick = 0;
+    this.drawnAt = 0;
+    this.inputAt = 0;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.62;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -186,11 +200,13 @@ export class Game {
     this.snapRing = this.makeRing(0x7ed0ff, 0.36);
     this.stopRing = this.makeRing(0xff6a4a, 0.5);
     this.celebration = new Celebration(this.scene);
+    this.tileBatch = new TileBatch(this.scene);
 
     this.bind();
-    this.loadEnvironment(this.envId);
+    this.loadEnvironment(start.areaId, start.id);
     this.resize();
     this.renderer.setAnimationLoop(() => this.tick());
+    this.prepare();
   }
 
   makeGhost() {
@@ -223,6 +239,10 @@ export class Game {
 
   bind() {
     window.addEventListener("resize", () => this.resize());
+    const awake = () => (this.inputAt = performance.now());
+    for (const type of ["pointermove", "pointerdown", "wheel", "keydown", "touchmove"]) {
+      window.addEventListener(type, awake, { passive: true });
+    }
     const el = this.canvas;
     el.addEventListener("pointerdown", (e) => this.onDown(e));
     el.addEventListener("pointermove", (e) => this.onMove(e));
@@ -268,6 +288,7 @@ export class Game {
 
   setPaused(paused) {
     this.paused = paused;
+    this.redraw = true;
     this.controls.enabled = !paused;
     if (paused) {
       this.clearOrbitKeys();
@@ -344,17 +365,7 @@ export class Game {
     sunPos.setFromSphericalCoords(1, phi, theta);
     uniforms["sunPosition"].value.copy(sunPos);
 
-    // Free the previous level's environment map before baking a new one;
-    // otherwise every level load or restart leaks a render target.
-    this.envTarget?.dispose();
-    this.envTarget = null;
-    this.scene.environment = null;
-    try {
-      this.envTarget = this.pmrem.fromScene(this.sky, 0.04);
-      this.scene.environment = this.envTarget.texture;
-    } catch {
-      this.scene.environment = null;
-    }
+    if (this.ready) this.bakeSky();
 
     this.worldBuild = env.build({
       scene: this.scene,
@@ -366,11 +377,54 @@ export class Game {
     this.puzzleSolved = false;
     if (this.level) this.worldBuild.addPuzzleOverlay({ ...this.level, layout: this.groundedLayout(this.level.layout) });
     for (const spec of orbsForLevel(this.envId, this.puzzleId)) {
-      this.worldBuild.addScoreOrb(this.grounded(spec, 0.46));
+      this.worldBuild.addScoreOrb(this.grounded(spec, 0.46), this.surfaceBelow({ x: spec.x, y: 20, z: spec.z }));
     }
+    this.worldBuild.bakeStatic();
+    this.redraw = true;
     this.spawnFixtures();
     this.frameLevel();
     this.emit();
+  }
+
+  /** The sky as the shiny things reflect it; the same for a whole area. */
+  bakeSky() {
+    if (this.skyFor === this.envId) return;
+    // Free the old one first; otherwise each new area leaks a render target.
+    this.envTarget?.dispose();
+    this.envTarget = null;
+    this.scene.environment = null;
+    this.skyFor = this.envId;
+    try {
+      this.envTarget = this.pmrem.fromScene(this.sky, 0.04);
+      this.scene.environment = this.envTarget.texture;
+    } catch {
+      // No reflections on this graphics card; everything else still works.
+    }
+  }
+
+  /**
+   * Get the graphics card ready while the title is already on screen. Its
+   * programs are built side by side in the background; drawing right away
+   * would build them one at a time and freeze the page for over a second.
+   */
+  async prepare() {
+    const pause = () => new Promise((done) => setTimeout(done, 12));
+    await pause();
+    this.bakeSky();
+    this.renderer.compile(this.scene, this.camera);
+    // Chrome only reports progress when it is sent work, hence the flush. The
+    // time limit is a safety net: drawing early is slower but always works.
+    const gl = this.renderer.getContext();
+    const giveUp = performance.now() + 4000;
+    while (performance.now() < giveUp) {
+      gl.flush();
+      if (this.renderer.info.programs.every((program) => program.isReady())) break;
+      await pause();
+    }
+    this.ready = true;
+    // The player may have picked another area in the meantime.
+    this.bakeSky();
+    this.redraw = true;
   }
 
   /** Fill in a missing `y` from the ground under (x, z), plus an offset. */
@@ -478,7 +532,6 @@ export class Game {
       tile.startPos = pos.clone();
       tile.startQuat = quat.clone();
       tile.born = now - 500;
-      this.scene.add(tile.mesh);
       this.fixtures.push(tile);
     }
     this.showStartPrompt();
@@ -531,7 +584,7 @@ export class Game {
 
   disposeFixtures() {
     this.removeStartPrompt();
-    for (const tile of this.fixtures) disposeDomino(this.world, this.scene, tile);
+    for (const tile of this.fixtures) disposeDomino(this.world, tile);
     this.fixtures = [];
     this.fixtureStroke = { tiles: this.fixtures };
   }
@@ -645,7 +698,9 @@ export class Game {
     const h = window.innerHeight;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.pacer.apply();
     this.renderer.setSize(w, h);
+    this.redraw = true;
   }
 
   ndc(e) {
@@ -659,23 +714,21 @@ export class Game {
     this.raycaster.setFromCamera(this.pointer, this.camera);
     // Only test what can matter for drawing instead of walking the whole
     // scene on every pointer move.
-    const targets = this.worldBuild ? [...this.worldBuild.drawables] : [];
-    for (const ob of this.worldBuild?.obstacles || []) {
+    const build = this.worldBuild;
+    const targets = build.drawables.filter((mesh) => !mesh.userData.terrain);
+    for (const ob of build.obstacles) {
       if (ob.object?.isObject3D) targets.push(ob.object);
     }
-    for (const tile of this.allTiles()) targets.push(tile.mesh);
-    const hits = this.raycaster.intersectObjects(targets, true);
-    for (const hit of hits) {
+    if (includeDominoes) for (const tile of this.allTiles()) targets.push(tile.mesh);
+    const ground = build.rayTerrain(this.raycaster.ray);
+    for (const hit of this.raycaster.intersectObjects(targets, true)) {
+      if (ground && ground.distance < hit.distance) return ground;
       if (hit.object.userData.skipRay) continue;
       const kind = flagOf(hit.object);
-      if (kind === "domino") {
-        if (includeDominoes) return hit;
-        continue;
-      }
       if (kind === "obstacle") return null;
-      if (kind === "drawable") return hit;
+      if (kind === "domino" || kind === "drawable") return hit;
     }
-    return null;
+    return ground;
   }
 
   surfaceBelow(point) {
@@ -941,7 +994,7 @@ export class Game {
     let same = 0;
     while (same < old.length && old[same].spot < spots.length && flatDistance(old[same].want, spots[old[same].spot]) < 0.02) same++;
     for (let i = same; i < old.length; i++) {
-      disposeDomino(this.world, this.scene, old[i]);
+      disposeDomino(this.world, old[i]);
       changed = true;
     }
     kept.push(...old.slice(0, same));
@@ -1211,7 +1264,6 @@ export class Game {
     const pos = foot.clone().addScaledVector(n, TILE.h / 2);
     const quat = plantedQuaternion(new THREE.Vector3(0, 0, 1), n);
     const tile = createDomino(this.world, this.tileMat, this.color, pos, quat);
-    this.scene.add(tile.mesh);
     tile.spot = index;
     tile.want = spot.clone();
     tile.forward = null;
@@ -1341,7 +1393,7 @@ export class Game {
     this.clearPuzzleCheck();
     const stroke = this.strokes.pop();
     if (!stroke) return;
-    for (const tile of stroke.tiles) disposeDomino(this.world, this.scene, tile);
+    for (const tile of stroke.tiles) disposeDomino(this.world, tile);
     if (stroke.trail) {
       this.scene.remove(stroke.trail);
       stroke.trail.geometry.dispose();
@@ -1355,7 +1407,7 @@ export class Game {
     this.clearPuzzleCheck();
     this.cancelFireworks();
     for (const stroke of this.strokes) {
-      for (const tile of stroke.tiles) disposeDomino(this.world, this.scene, tile);
+      for (const tile of stroke.tiles) disposeDomino(this.world, tile);
       if (stroke.trail) {
         this.scene.remove(stroke.trail);
         stroke.trail.geometry.dispose();
@@ -1363,7 +1415,7 @@ export class Game {
     }
     this.strokes = [];
     if (this.current) {
-      for (const tile of this.current.tiles) disposeDomino(this.world, this.scene, tile);
+      for (const tile of this.current.tiles) disposeDomino(this.world, tile);
       if (this.current.trail) this.scene.remove(this.current.trail);
       this.current = null;
     }
@@ -1649,11 +1701,11 @@ export class Game {
           const k = Math.min(1, (now - orb.collectAt) / 240);
           orb.mesh.scale.setScalar(1 + k * 1.35);
           orb.mat.opacity = 0.92 * (1 - k);
-          if (orb.glow) orb.glow.intensity = 0.85 * (1 - k);
+          if (orb.glow) orb.glow.material.opacity = ORB_GLOW * (1 - k);
           if (k >= 1) {
             orb.mesh.visible = false;
             if (orb.halo) orb.halo.visible = false;
-            if (orb.glow) orb.glow.intensity = 0;
+            if (orb.glow) orb.glow.material.opacity = 0;
           }
         }
         continue;
@@ -1682,9 +1734,14 @@ export class Game {
   }
 
   tick() {
+    if (!this.ready) return;
+    const now = performance.now();
+    const gap = now - this.lastTick;
+    this.lastTick = now;
     const dt = Math.min(this.clock.getDelta(), 1 / 15);
     if (this.paused) {
-      this.renderer.render(this.scene, this.camera);
+      // Menus sit over a still picture, so draw it once and rest.
+      if (this.redraw) this.draw(now, this.syncTiles(this.allTiles(), Infinity));
       return;
     }
     const speed = this.fastForward ? 3 : 1;
@@ -1697,21 +1754,33 @@ export class Game {
     // refresh rate.
     this.alpha = this.accumulator / STEP;
     this.updateKeyboardOrbit(dt);
-    this.controls.update();
-    if (this.worldBuild) {
-      this.worldBuild.alpha = this.alpha;
-      this.worldBuild.update(this.clock.elapsedTime);
-    }
+    const turned = this.controls.update();
+    this.worldBuild.alpha = this.alpha;
+    this.worldBuild.update(this.clock.elapsedTime);
     this.celebration.update(dt);
-    const now = performance.now();
-    this.syncTiles(this.allTiles(), now);
+    const tilesMoved = this.syncTiles(this.allTiles(), now);
+    const moved = this.worldBuild.stirred() || tilesMoved;
     this.updateStartPrompt();
     const pulse = 1 + Math.sin(now / 180) * 0.08;
     this.snapRing.scale.setScalar(pulse);
     this.stopRing.scale.setScalar(pulse);
+
+    // While you sit and think only the orbs and water stir, and half the
+    // frames are plenty for those.
+    const busy = moved || turned || this.run || this.current || this.celebration.active || now - this.inputAt < 500;
+    if (!busy && !this.redraw && now - this.drawnAt < IDLE_FRAME) return;
+    this.pacer.frame(busy ? gap : null);
+    this.draw(now, moved);
+  }
+
+  draw(now, moved) {
+    if (moved || this.redraw) this.renderer.shadowMap.needsUpdate = true;
+    this.redraw = false;
+    this.drawnAt = now;
     this.renderer.render(this.scene, this.camera);
   }
 
+  /** Move the drawn tiles to match the physics. True if any changed. */
   syncTiles(tiles, now) {
     for (const tile of tiles) {
       const { body, mesh } = tile;
@@ -1719,23 +1788,8 @@ export class Game {
       mesh.quaternion.copy(body.previousQuaternion).slerp(blendTarget.copy(body.quaternion), this.alpha);
       const k = Math.min(1, (now - tile.born) / 110);
       const s = 1 - Math.pow(1 - k, 3);
-      tile.mesh.scale.setScalar(0.2 + 0.8 * s);
+      mesh.scale.setScalar(0.2 + 0.8 * s);
     }
+    return this.tileBatch.sync(tiles);
   }
 }
-
-export { ENVIRONMENTS, FIRST_AREA_ID };
-export {
-  GARDEN_SUBLEVELS,
-  gardenSublevels,
-  evaluatePuzzle,
-  puzzleById,
-  orbsForLevel,
-  scoreForRun,
-  bestScoreKey,
-  ORB_COUNT,
-  levelFor,
-  levelsForArea,
-  WORLD_LEVELS,
-  allLevels,
-} from "./puzzles.js";

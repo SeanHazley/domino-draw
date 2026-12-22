@@ -1,10 +1,13 @@
 import "./style.css";
-import { Game, ENVIRONMENTS, bestScoreKey, ORB_COUNT, levelsForArea, allLevels } from "./game.js";
+import { Game } from "./game.js";
+import { ENVIRONMENTS } from "./environments.js";
+import { bestScoreKey, ORB_COUNT, levelsForArea, allLevels, puzzleById } from "./puzzles.js";
 import { COLOR_OPTIONS } from "./domino.js";
 
 const canvas = document.getElementById("view");
 const titleScreen = document.getElementById("title-screen");
-const titleStartBtn = document.getElementById("btn-title-start");
+const titleStartLabel = document.getElementById("title-start-label");
+const titleLevelsBtn = document.getElementById("btn-title-levels");
 const mainMenu = document.getElementById("main-menu");
 const levelSelect = document.getElementById("level-select");
 const playLevelBtn = document.getElementById("btn-play-level");
@@ -65,6 +68,25 @@ function readBest(envId, puzzleId) {
   }
 }
 
+/** The level you were last on, so opening the game carries on from there. */
+const LAST_LEVEL_KEY = "domino-draw-last";
+
+function readLastLevel() {
+  try {
+    return puzzleById(localStorage.getItem(LAST_LEVEL_KEY));
+  } catch {
+    return null;
+  }
+}
+
+function saveLastLevel(id) {
+  try {
+    localStorage.setItem(LAST_LEVEL_KEY, id);
+  } catch {
+    // Private windows can refuse storage; the game just starts at level one.
+  }
+}
+
 function setOrbPips(count, root = orbPips) {
   const n = Math.max(0, Math.min(ORB_COUNT, count || 0));
   for (const pip of root) {
@@ -96,6 +118,9 @@ function showComplete(stats) {
 const hudStock = document.getElementById("hud-stock");
 const stockFill = document.getElementById("stock-fill");
 const stockTrack = stockFill?.parentElement;
+
+const lastLevel = readLastLevel();
+const firstLevel = lastLevel || allLevels()[0];
 
 const game = new Game(canvas, (stats) => {
   const remaining = stats.remaining ?? 0;
@@ -146,16 +171,16 @@ const game = new Game(canvas, (stats) => {
   } else if (stats.toast && stats.result) {
     showToast(PUZZLE_TOAST[stats.result.reason] || "Not yet.");
   }
-});
+}, firstLevel);
 
 game.setMode("camera");
 game.setPaused(true);
 window.__dominoDraw = game;
 
-let selectedEnvId = game.envId;
+let selectedEnvId = firstLevel.areaId;
 // Remember the chosen puzzle per area so switching areas keeps your place.
-const selectedPuzzleByArea = {};
-let selectedPuzzleId = levelsForArea(selectedEnvId)[0]?.id || null;
+const selectedPuzzleByArea = { [firstLevel.areaId]: firstLevel.id };
+let selectedPuzzleId = firstLevel.id;
 let titleOpen = true;
 let menuOpen = false;
 let pauseOpen = false;
@@ -262,15 +287,16 @@ function selectLevel(id) {
 function startLevel() {
   game.clearOrbitKeys();
   hideComplete();
-  game.loadEnvironment(selectedEnvId, selectedPuzzleId);
+  // The level behind the title screen is already built and untouched.
+  if (levelInProgress || game.puzzleId !== selectedPuzzleId) game.loadEnvironment(selectedEnvId, selectedPuzzleId);
+  saveLastLevel(selectedPuzzleId);
   titleOpen = false;
   menuOpen = false;
   pauseOpen = false;
   titleScreen.hidden = true;
   mainMenu.hidden = true;
   pauseMenu.hidden = true;
-  document.body.classList.remove("menu-open");
-  document.body.classList.remove("pause-open");
+  document.body.classList.remove("title-open", "menu-open", "pause-open");
   setMode("camera");
   levelInProgress = true;
   game.setPaused(false);
@@ -300,7 +326,7 @@ function restartLevel() {
   setMode("camera");
 }
 
-// Every puzzle in play order: the four garden puzzles, then one per world.
+// Every puzzle in play order, area by area.
 const LEVEL_ORDER = allLevels();
 
 function nextLevelAfter(puzzleId) {
@@ -365,11 +391,13 @@ function resumeGame() {
 }
 
 selectLevel(selectedEnvId);
-selectPuzzle(selectedPuzzleId);
-refreshBests();
 document.body.classList.add("title-open");
-titleScreen.addEventListener("click", showAreaSelect);
-titleStartBtn.addEventListener("click", showAreaSelect);
+titleStartLabel.textContent = lastLevel ? `Continue: ${lastLevel.name}` : "Play";
+titleScreen.addEventListener("click", startLevel);
+titleLevelsBtn.addEventListener("click", (e) => {
+  e.stopPropagation();
+  showAreaSelect();
+});
 playLevelBtn.addEventListener("click", startLevel);
 menuBtn.addEventListener("click", openMenu);
 resumeBtn.addEventListener("click", resumeGame);
@@ -420,9 +448,9 @@ document.getElementById("btn-clear").addEventListener("click", () => {
 window.addEventListener("keydown", (e) => {
   if (e.target.matches("input, textarea")) return;
   if (titleOpen) {
-    if ((e.key === "Enter" || e.key === " ") && !e.repeat) {
+    if ((e.key === "Enter" || e.key === " ") && !e.repeat && document.activeElement !== titleLevelsBtn) {
       e.preventDefault();
-      showAreaSelect();
+      startLevel();
     }
     return;
   }

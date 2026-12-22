@@ -124,31 +124,7 @@ export const GARDEN_SUBLEVELS = [
   },
 ];
 
-export const SANDBOX_ORBS = {
-  garden: GARDEN_SUBLEVELS[0].orbs,
-  desert: [
-    { id: "orb-1", x: -6.5, y: 3.02, z: 4.5, radius: 0.7 },
-    { id: "orb-2", x: 0.1, y: 3.0, z: 3.8, radius: 0.7 },
-    { id: "orb-3", x: 1.2, y: 1.02, z: -7.4, radius: 0.7 },
-  ],
-  alpine: [
-    { id: "orb-1", x: -5.5, y: 0.9, z: 8.4, radius: 0.7 },
-    { id: "orb-2", x: 3.4, y: 1.9, z: -0.6, radius: 0.7 },
-    { id: "orb-3", x: 1.6, y: 3.38, z: -8.4, radius: 0.7 },
-  ],
-  harbor: [
-    { id: "orb-1", x: -2.5, y: 1.02, z: 4.2, radius: 0.7 },
-    { id: "orb-2", x: 8.6, y: 1.92, z: 3.0, radius: 0.7 },
-    { id: "orb-3", x: 8.4, y: 3.02, z: -5.4, radius: 0.7 },
-  ],
-  bloom: [
-    { id: "orb-1", x: 0.0, y: 0.92, z: 3.4, radius: 0.7 },
-    { id: "orb-2", x: 5.8, y: 1.82, z: -7.4, radius: 0.7 },
-    { id: "orb-3", x: -8.2, y: 0.76, z: -8.2, radius: 0.7 },
-  ],
-};
-
-/** One button puzzle per sandbox world. */
+/** The opening puzzle of each area after the garden. */
 export const WORLD_LEVELS = {
   desert: {
     id: "desert-bridge",
@@ -716,10 +692,6 @@ export function levelsForArea(areaId) {
   return AREA_PUZZLES[areaId] || [];
 }
 
-export function gardenSublevels() {
-  return GARDEN_SUBLEVELS.filter((entry) => entry.areaId === FIRST_AREA_ID);
-}
-
 export function allLevels() {
   return Object.values(AREA_PUZZLES).flat();
 }
@@ -733,17 +705,9 @@ export function levelFor(envId, puzzleId = null) {
   return levelsForArea(envId)[0] || null;
 }
 
-/** Normalises the single `button` and multi `buttons` layout forms. */
-export function buttonsOf(layout) {
-  if (!layout) return [];
-  if (Array.isArray(layout.buttons)) return layout.buttons;
-  return layout.button ? [layout.button] : [];
-}
-
 export function orbsForLevel(envId, puzzleId = null) {
-  const source = levelFor(envId, puzzleId)?.orbs || SANDBOX_ORBS[envId];
-  if (!Array.isArray(source)) return [];
-  return source.map((orb) => ({
+  const orbs = levelFor(envId, puzzleId)?.orbs || [];
+  return orbs.map((orb) => ({
     id: orb.id,
     x: orb.x,
     y: orb.y,

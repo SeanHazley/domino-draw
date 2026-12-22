@@ -1,6 +1,43 @@
 import * as THREE from "three";
 import * as CANNON from "cannon-es";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { TILE_GROUP } from "./domino.js";
+
+/** How bright the pool of light under a bonus orb is. */
+export const ORB_GLOW = 0.3;
+
+let glowMap = null;
+
+/** A soft round light, shared by every glow in the game. */
+function glowTexture() {
+  if (glowMap) return glowMap;
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 64;
+  const g = canvas.getContext("2d");
+  const fade = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  for (const [stop, alpha] of [[0, 1], [0.25, 0.62], [0.5, 0.26], [0.75, 0.07], [1, 0]]) {
+    fade.addColorStop(stop, `rgba(255, 255, 255, ${alpha})`);
+  }
+  g.fillStyle = fade;
+  g.fillRect(0, 0, 64, 64);
+  glowMap = new THREE.CanvasTexture(canvas);
+  return glowMap;
+}
+
+/** Baked scenery keeps each part's own colour, roughness and shine. */
+function bakedMaterial(flatShading) {
+  const material = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading });
+  material.onBeforeCompile = (shader) => {
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <common>", "#include <common>\nattribute vec2 surface;\nvarying vec2 vSurface;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvSurface = surface;");
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying vec2 vSurface;")
+      .replace("#include <roughnessmap_fragment>", "float roughnessFactor = vSurface.x;")
+      .replace("#include <metalnessmap_fragment>", "float metalnessFactor = vSurface.y;");
+  };
+  return material;
+}
 
 export class WorldBuilder {
   constructor({ scene, world, groundMat, ballMat }) {
@@ -27,8 +64,132 @@ export class WorldBuilder {
     this.switches = [];
     // Fraction of a physics step to blend when drawing (set by the game).
     this.alpha = 1;
+    // Things that can move, watched so shadows are only redrawn when they do.
+    this.movers = [];
     this.group = new THREE.Group();
     scene.add(this.group);
+  }
+
+  /** Mark something that moves or vanishes, so it is never baked in place. */
+  moves(object, { shadow = true } = {}) {
+    object.userData.moving = true;
+    if (shadow) this.movers.push({ object, was: [] });
+    return object;
+  }
+
+  /** True if anything that casts a shadow has moved since the last call. */
+  stirred() {
+    let moved = false;
+    for (const { object, was } of this.movers) {
+      const { position: p, quaternion: q, scale } = object;
+      const now = [p.x, p.y, p.z, q.x, q.y, q.z, q.w, scale.x, object.visible ? 1 : 0];
+      // A hundredth of a unit is a quarter of one shadow pixel: nobody can see it.
+      if (now.some((v, i) => !(Math.abs(v - was[i]) < 0.01))) {
+        now.forEach((v, i) => (was[i] = v));
+        moved = true;
+      }
+    }
+    // Orbs bob all the time; their shadow only has to go when they do.
+    const orbs = this.scoreOrbs.reduce((n, orb) => n + (orb.mesh.visible ? 1 : 0), 0);
+    if (orbs !== this.orbShadows) moved = true;
+    this.orbShadows = orbs;
+    return moved;
+  }
+
+  /**
+   * Fold all the scenery that never moves into a handful of meshes. A level
+   * has up to 200 parts, and drawing them one by one was most of the work of
+   * a frame. The parts stay behind, hidden, for the mouse to be tested against.
+   */
+  bakeStatic() {
+    const buckets = new Map();
+    const still = (o) => {
+      for (let at = o; at && at !== this.group; at = at.parent) if (at.userData.moving) return false;
+      return true;
+    };
+    this.group.updateMatrixWorld(true);
+    this.group.traverse((o) => {
+      const m = o.material;
+      if (!o.isMesh || !m?.isMeshStandardMaterial || o.children.length || !o.visible) return;
+      if (m.transparent || m.map || (m.emissiveIntensity > 0 && m.emissive.getHex()) || !still(o)) return;
+      const key = `${m.flatShading}|${o.castShadow}|${o.receiveShadow}`;
+      if (!buckets.has(key)) buckets.set(key, []);
+      buckets.get(key).push(o);
+    });
+    for (const parts of buckets.values()) {
+      const pieces = parts.map((o) => {
+        const { position, normal } = o.geometry.attributes;
+        const n = position.count;
+        const piece = new THREE.BufferGeometry();
+        piece.setAttribute("position", position.clone());
+        piece.setAttribute("normal", normal.clone());
+        const { r, g, b } = o.material.color;
+        const colours = new Float32Array(n * 3);
+        const surface = new Float32Array(n * 2);
+        for (let i = 0; i < n; i++) {
+          colours.set([r, g, b], i * 3);
+          surface.set([o.material.roughness, o.material.metalness], i * 2);
+        }
+        piece.setAttribute("color", new THREE.BufferAttribute(colours, 3));
+        piece.setAttribute("surface", new THREE.BufferAttribute(surface, 2));
+        piece.setIndex(o.geometry.index ? o.geometry.index.clone() : Array.from({ length: n }, (_, i) => i));
+        return piece.applyMatrix4(o.matrixWorld);
+      });
+      const [first] = parts;
+      const material = bakedMaterial(first.material.flatShading);
+      this.materials.push(material);
+      const mesh = new THREE.Mesh(this.geo(mergeGeometries(pieces)), material);
+      mesh.castShadow = first.castShadow;
+      mesh.receiveShadow = first.receiveShadow;
+      mesh.userData.skipRay = true;
+      mesh.matrixAutoUpdate = false;
+      this.group.add(mesh);
+      for (const piece of pieces) piece.dispose();
+      for (const part of parts) {
+        part.visible = false;
+        part.matrixAutoUpdate = false;
+      }
+    }
+    // Nothing moved yet: remember where everything starts.
+    this.stirred();
+  }
+
+  /** A halo around a lamp or a fire. Far cheaper than a real light. */
+  addHalo(x, y, z, color, size, strength) {
+    const material = new THREE.SpriteMaterial({
+      map: glowTexture(),
+      color,
+      opacity: strength,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.materials.push(material);
+    const halo = new THREE.Sprite(material);
+    halo.position.set(x, y, z);
+    halo.scale.setScalar(size);
+    halo.userData.skipRay = true;
+    this.group.add(halo);
+    return halo;
+  }
+
+  /** A pool of light lying on the ground at `point`, tilted to match it. */
+  addPool(point, normal, color, size, strength) {
+    const material = new THREE.MeshBasicMaterial({
+      map: glowTexture(),
+      color,
+      opacity: strength,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.materials.push(material);
+    const pool = new THREE.Mesh(this.geo(new THREE.PlaneGeometry(size, size)), material);
+    pool.position.copy(point).addScaledVector(normal, 0.05);
+    pool.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+    pool.userData.skipRay = true;
+    this.group.add(pool);
+    return pool;
   }
 
   mat(color, roughness = 0.86, extras = {}) {
@@ -139,7 +300,13 @@ export class WorldBuilder {
     const mesh = new THREE.Mesh(geo, this.mat(color, 0.92));
     mesh.userData.terrain = true;
     this.addMesh(mesh, { drawable: true, cast: false });
-    this.terrain = { size, seg, pos };
+    let low = Infinity;
+    let high = -Infinity;
+    for (let i = 0; i < pos.count; i++) {
+      low = Math.min(low, pos.getY(i));
+      high = Math.max(high, pos.getY(i));
+    }
+    this.terrain = { size, seg, pos, low, high, mesh };
 
     // The physics heightfield uses the same grid as the visible mesh, so
     // tiles stand on the ground you can see rather than on hidden bumps.
@@ -188,6 +355,33 @@ export class WorldBuilder {
     const sx = (near ? d - a : c - b) / cell;
     const sz = (near ? b - a : c - d) / cell;
     return { point: new THREE.Vector3(x, y, z), normal: new THREE.Vector3(-sx, 1, -sz).normalize() };
+  }
+
+  /** Where a ray from the camera first meets the terrain, or null. */
+  rayTerrain({ origin, direction }) {
+    if (!this.terrain || direction.y > -1e-4) return null;
+    const { low, high, mesh } = this.terrain;
+    const at = (t) => this.terrainAt(origin.x + direction.x * t, origin.z + direction.z * t);
+    const above = (t, hit) => origin.y + direction.y * t - hit.point.y;
+    const last = (low - 0.1 - origin.y) / direction.y;
+    let from = Math.max(0, (high + 0.1 - origin.y) / direction.y);
+    // Step in half-cell strides until the ray dips under, then close in on it.
+    for (let t = from; t <= last + 0.35; t += 0.35) {
+      const hit = at(t);
+      if (hit && above(t, hit) <= 0) {
+        let to = t;
+        for (let i = 0; i < 14; i++) {
+          const mid = (from + to) / 2;
+          const here = at(mid);
+          if (here && above(mid, here) <= 0) to = mid;
+          else from = mid;
+        }
+        const end = at(to) || hit;
+        return { point: end.point, normal: end.normal, distance: to, object: mesh };
+      }
+      from = t;
+    }
+    return null;
   }
 
   addPlatform({ x, z, top, w, d, h = 0.55, color = 0xc4b49a, edge = true }) {
@@ -374,9 +568,7 @@ export class WorldBuilder {
     const lamp = new THREE.Mesh(this.geo(new THREE.BoxGeometry(0.28, 0.28, 0.28)), this.mat(0xf0d48a, 0.4, { emissive: 0xf0d48a, emissiveIntensity: 0.6 }));
     lamp.position.set(x, y + 1.4, z);
     this.addMesh(lamp, { obstacle: true, radius: 0.3 });
-    const light = new THREE.PointLight(0xffd9a0, 0.55, 7, 2);
-    light.position.set(x, y + 1.45, z);
-    this.group.add(light);
+    this.addHalo(x, y + 1.4, z, 0xffd9a0, 1.7, 0.34);
   }
 
   addCrate(x, z, y, scale = 1, yaw = 0) {
@@ -421,9 +613,7 @@ export class WorldBuilder {
     );
     flame.position.set(x, y + 0.48 * scale, z);
     this.addMesh(flame, { cast: false, receive: false });
-    const light = new THREE.PointLight(0xff8a3d, 0.75, 6 * scale, 2);
-    light.position.set(x, y + 0.7 * scale, z);
-    this.group.add(light);
+    this.addHalo(x, y + 0.45 * scale, z, 0xff8a3d, 2.6 * scale, 0.4);
     this.obstacles.push({ object: flame, radius: 0.65 * scale, position: flame.position.clone() });
     this.staticBox(1.0 * scale, 0.25 * scale, 1.0 * scale, x, y + 0.12 * scale, z);
   }
@@ -504,7 +694,7 @@ export class WorldBuilder {
     body.quaternion.setFromEuler(0, yaw, 0);
     this.world.addBody(body);
     this.extras.push(body);
-    this.group.add(group);
+    this.group.add(this.moves(group));
     group.position.copy(body.position);
     group.quaternion.copy(body.quaternion);
     group.userData.obstacle = true;
@@ -569,7 +759,7 @@ export class WorldBuilder {
     const hub = new THREE.Mesh(this.geo(new THREE.SphereGeometry(0.13 * scale, 9, 6)), this.mat(0xf3ead3, 0.5));
     hub.position.z = 0.07 * scale;
     rotor.add(hub);
-    this.group.add(rotor);
+    this.group.add(this.moves(rotor));
     rotor.position.copy(rotorBody.position);
     rotor.quaternion.copy(rotorBody.quaternion);
     this.updaters.push(() => {
@@ -583,7 +773,7 @@ export class WorldBuilder {
     const buttonMat = this.mat(0xe8c65d, 0.5, { metalness: 0.16 });
     const button = new THREE.Mesh(this.geo(new THREE.CylinderGeometry(0.38, 0.44, 0.16, 12)), buttonMat);
     button.position.set(x, y + 0.08, z);
-    this.addMesh(button, { obstacle: true, radius: 0.55 });
+    this.addMesh(this.moves(button), { obstacle: true, radius: 0.55 });
 
     const body = new CANNON.Body({ mass: 0, material: this.groundMat });
     body.addShape(new CANNON.Box(new CANNON.Vec3(0.4, 0.08, 0.4)));
@@ -676,7 +866,7 @@ export class WorldBuilder {
     gate.traverse((obj) => {
       if (obj.isMesh) obj.castShadow = true;
     });
-    this.group.add(gate);
+    this.group.add(this.moves(gate));
     this.obstacles.push({
       object: { position: new THREE.Vector3(x, y, z) },
       radius: width / 2,
@@ -902,7 +1092,8 @@ export class WorldBuilder {
     const mat = material || this.mat(0xf08a24, 0.32, { metalness: 0.1, flat: false });
     const mesh = new THREE.Mesh(this.geo(new THREE.SphereGeometry(radius, 28, 20)), mat);
     mesh.position.copy(position);
-    this.addMesh(mesh);
+    this.addMesh(this.moves(mesh));
+    for (const part of latch) this.moves(part);
     const body = new CANNON.Body({
       mass: 0.32,
       material: this.ballMat,
@@ -1103,13 +1294,13 @@ export class WorldBuilder {
     const pad = new THREE.Mesh(this.geo(new THREE.CylinderGeometry(0.52, 0.56, 0.1, 28)), padMat);
     pad.position.set(zone.x, y + 0.085, zone.z);
     pad.userData.skipRay = true;
-    this.addMesh(pad);
+    this.addMesh(this.moves(pad));
     // A ring marks it as a switch rather than a goal.
     const ring = new THREE.Mesh(this.geo(new THREE.TorusGeometry(0.3, 0.035, 8, 24)), this.mat(0xe9f2ff, 0.4, { flat: false }));
     ring.position.set(zone.x, y + 0.145, zone.z);
     ring.rotation.x = Math.PI / 2;
     ring.userData.skipRay = true;
-    this.addMesh(ring, { cast: false });
+    this.addMesh(this.moves(ring, { shadow: false }), { cast: false });
     const body = new CANNON.Body({ mass: 0, material: this.groundMat });
     body.addShape(new CANNON.Cylinder(0.58, 0.58, 0.12, 12));
     body.position.set(zone.x, y + 0.08, zone.z);
@@ -1143,7 +1334,8 @@ export class WorldBuilder {
     return true;
   }
 
-  addScoreOrb({ id, x, y, z, radius = 0.7, color = 0xf3d56a }) {
+  /** `ground` is the { point, normal } under the orb, for its pool of light. */
+  addScoreOrb({ id, x, y, z, radius = 0.7, color = 0xf3d56a }, ground) {
     const mat = this.mat(color, 0.22, {
       metalness: 0.45,
       emissive: color,
@@ -1171,9 +1363,7 @@ export class WorldBuilder {
     halo.rotation.x = Math.PI / 2;
     halo.userData.skipRay = true;
     mesh.add(halo);
-    const glow = new THREE.PointLight(color, 0.85, 5.2, 2);
-    glow.position.set(x, y, z);
-    this.group.add(glow);
+    const glow = ground ? this.addPool(ground.point, ground.normal, color, 3.6, ORB_GLOW) : null;
     const record = {
       id,
       x,
@@ -1194,7 +1384,6 @@ export class WorldBuilder {
       mesh.position.y = record.baseY + Math.sin(t * 2.4 + x) * 0.08;
       mesh.rotation.y = t * 1.35;
       halo.rotation.z = t * 1.8;
-      glow.position.copy(mesh.position);
     });
     return record;
   }
@@ -1208,7 +1397,7 @@ export class WorldBuilder {
       orb.mesh.position.set(orb.x, orb.baseY, orb.z);
       orb.mat.opacity = 0.96;
       if (orb.halo) orb.halo.visible = true;
-      if (orb.glow) orb.glow.intensity = 0.85;
+      if (orb.glow) orb.glow.material.opacity = ORB_GLOW;
     }
   }
 
@@ -1236,8 +1425,6 @@ export class WorldBuilder {
     (layout.tracks || []).forEach((track, index) => this.addMarbleTrack(track, index));
     for (const zone of layout.switches || []) this.addReleaseSwitch(zone);
     if (layout.forbidden) this.addMarkerRing(layout.forbidden, 0xc45a3a);
-    if (layout.start) this.addMarkerDisc(layout.start, 0xe8c56b);
-    if (layout.end) this.addMarkerDisc(layout.end, 0x7ec8e3);
   }
 
   addGoalButton(zone) {
@@ -1260,7 +1447,7 @@ export class WorldBuilder {
     pad.position.set(zone.x, y + 0.09, zone.z);
     pad.userData.kind = "button";
     pad.userData.skipRay = true;
-    this.addMesh(pad, { drawable: false, obstacle: false, cast: true });
+    this.addMesh(this.moves(pad), { drawable: false, obstacle: false, cast: true });
 
     const gem = new THREE.Mesh(
       this.geo(new THREE.CylinderGeometry(0.18, 0.22, 0.06, 16)),
@@ -1351,7 +1538,7 @@ export class WorldBuilder {
     const pad = new THREE.Mesh(this.geo(new THREE.CylinderGeometry(0.52, 0.56, 0.1, 28)), padMat);
     pad.position.set(zone.x, y + 0.085, zone.z);
     pad.userData.skipRay = true;
-    this.addMesh(pad, { cast: true });
+    this.addMesh(this.moves(pad), { cast: true });
     // A dark cross marks it as a "do not touch" pad.
     const crossMat = this.mat(0x2a1512, 0.6);
     for (const angle of [Math.PI / 4, -Math.PI / 4]) {
@@ -1410,31 +1597,6 @@ export class WorldBuilder {
     if (btn.label) btn.label.visible = true;
   }
 
-  addMarkerDisc(zone, color) {
-    const mesh = new THREE.Mesh(
-      this.geo(new THREE.CylinderGeometry(zone.radius * 0.92, zone.radius * 0.92, 0.045, 28)),
-      this.mat(color, 0.42, { emissive: color, emissiveIntensity: 0.22 })
-    );
-    mesh.position.set(zone.x, zone.y + 0.02, zone.z);
-    mesh.userData.skipRay = false;
-    this.addMesh(mesh, { drawable: true, cast: false });
-  }
-
-  addMarkerBell(zone) {
-    this.cyl(0.07, 0.62, zone.x, zone.y + 0.34, zone.z, 0xd4b45a, {
-      radius: 0.18,
-      obstacle: false,
-      physics: false,
-      seg: 8,
-    });
-    const bell = new THREE.Mesh(
-      this.geo(new THREE.SphereGeometry(0.18, 12, 10)),
-      this.mat(0xf3ead3, 0.28, { emissive: 0xe8c56b, emissiveIntensity: 0.35 })
-    );
-    bell.position.set(zone.x, zone.y + 0.72, zone.z);
-    this.addMesh(bell, { obstacle: false, cast: true });
-  }
-
   addMarkerRing(zone, color) {
     const ring = new THREE.Mesh(
       this.geo(new THREE.TorusGeometry(zone.radius, 0.05, 8, 40)),
@@ -1444,15 +1606,6 @@ export class WorldBuilder {
     ring.rotation.x = Math.PI / 2;
     ring.userData.skipRay = true;
     this.addMesh(ring, { obstacle: false, cast: false });
-  }
-
-  addMarkerCup(zone) {
-    const cup = new THREE.Mesh(
-      this.geo(new THREE.CylinderGeometry(zone.radius * 0.72, zone.radius * 0.55, 0.12, 20)),
-      this.mat(0xe8c56b, 0.4, { emissive: 0xe8c56b, emissiveIntensity: 0.2 })
-    );
-    cup.position.set(zone.x, zone.y, zone.z);
-    this.addMesh(cup, { drawable: true, cast: false });
   }
 
   rimWalls(size = 72, height = 4) {

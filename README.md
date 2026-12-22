@@ -5,11 +5,12 @@ falling tile (or a marble) on the button.
 
 ## Play
 
-**Double-click `Domino Draw.html`.** That's the whole game in one file. It runs
-in any modern browser, with no install or internet needed.
+**Double-click `Domino Draw.html`**, then press **Play** (or Space). That's the
+whole game in one file. It runs in any modern browser, with no install or
+internet needed.
 
-(`index.html` is the developer page. Opened straight from disk it only shows a
-note pointing you back here.)
+Next time the button says **Continue** and takes you straight back to the level
+you were on. **All levels** opens the level list.
 
 ### Controls
 
@@ -53,21 +54,24 @@ Needs [Node.js](https://nodejs.org/) 20 or newer.
 
 ```
 npm install
-npm run dev        # dev server at http://127.0.0.1:5173/ (opens the browser)
-npm run build      # rebuilds "Domino Draw.html"
+npm run dev      # play while you edit; changes show up right away
+npm run build    # rebuilds "Domino Draw.html"
+npm test         # rebuilds, then plays every level in Chrome (about 25 seconds)
 ```
 
-Tests (all but the first two need `npm run dev` running in another terminal):
+Always finish with `npm run build` or `npm test`, or the file you double-click
+will still be the old version.
 
-```
-npm run test:puzzles
-npm run test:standalone
-npm run test:levels     # solves every level with the real physics
-npm run test:drawing    # plays with a real mouse and keyboard
-npm run test:orbs
-npm run test:launch
-```
+To test one thing, name it: `npm test -- drawing`, or
+`npm test -- levels garden-stones` for a single level. The parts are `puzzles`,
+`levels`, `game` and `drawing`.
 
-Code lives in `src/`: `puzzles.js` (level data), `environments.js` (the five
-worlds), `builder.js` (scenery, ramps, buttons, marble tracks), `game.js`
-(drawing, physics and rules) and `main.js` (menus and HUD).
+Code lives in `src/`:
+
+- `puzzles.js`: level data
+- `environments.js`: the five worlds
+- `builder.js`: scenery, ramps, buttons and marble tracks
+- `domino.js`: the tiles
+- `game.js`: drawing, physics and rules
+- `pace.js`: lowers sharpness on slow machines to keep play smooth
+- `main.js`, `index.html`, `style.css`: menus and HUD

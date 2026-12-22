@@ -5,23 +5,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Domino Draw</title>
     <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%2314100e'/><rect x='10' y='6' width='12' height='20' rx='2' fill='%23f3ead3'/><rect x='12' y='15' width='8' height='1.5' fill='%2314100e'/></svg>" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Figtree:wght@400;500;600;700&display=swap"
-      rel="stylesheet"
-    />
-    <link rel="stylesheet" href="./src/style.css" />
+    <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
-    <div id="file-warning" hidden>
-      <div>
-        <h2>Open the standalone game</h2>
-        <p>This file is the developer page shell and cannot load Three.js from <code>file://</code>.</p>
-        <p>To play, double-click <strong>Domino Draw.html</strong> instead.</p>
-        <p>For development, run <code>npm run dev</code> and open <a href="http://127.0.0.1:5173/">http://127.0.0.1:5173/</a>.</p>
-      </div>
-    </div>
     <canvas id="view"></canvas>
 
     <div id="title-screen" class="title-screen" role="dialog" aria-modal="true" aria-labelledby="title-screen-heading">
@@ -38,9 +24,10 @@
         <div class="title-kicker">Limited-tile puzzle cascade</div>
         <h2 id="title-screen-heading">Domino Draw</h2>
         <button type="button" id="btn-title-start" class="title-start">
-          <span>Click to Start</span>
+          <span id="title-start-label">Play</span>
           <span class="title-start-arrow" aria-hidden="true">→</span>
         </button>
+        <button type="button" id="btn-title-levels" class="title-levels">All levels</button>
         <small>Draw &nbsp;·&nbsp; Tip &nbsp;·&nbsp; Press the button</small>
       </div>
     </div>
@@ -199,11 +186,6 @@
       <span><kbd>Esc</kbd> pause</span>
     </div>
 
-    <script>
-      if (location.protocol === "file:" && !window.__DOMINO_STANDALONE__) {
-        document.getElementById("file-warning").hidden = false;
-      }
-    </script>
-    <script type="module" src="./src/main.js"></script>
+    <script type="module" src="./main.js"></script>
   </body>
 </html>

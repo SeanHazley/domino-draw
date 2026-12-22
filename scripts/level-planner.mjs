@@ -1,5 +1,5 @@
 /**
- * Runs inside the game page (see verify-levels.mjs). Plans a cheap route for a
+ * Runs inside the game page (see test-levels.mjs). Plans a cheap route for a
  * level, draws it with the game's own drawing code and plays it out.
  */
 export function installPlanner() {
