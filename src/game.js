@@ -4,7 +4,7 @@ import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { Sky } from "three/addons/objects/Sky.js";
 import { ENVIRONMENTS, envById } from "./environments.js";
 import { TILE, createDomino, disposeDomino } from "./domino.js";
-import { placeSound, tipSound, clearSound, collectSound, winSound, buttonSound, fireworkSound, trapSound, switchSound } from "./audio.js";
+import { placeSound, tipSound, clearSound, collectSound, winSound, buttonSound, fireworkSound, trapSound, switchSound, clackSound, deadSound } from "./audio.js";
 import { Celebration } from "./celebrate.js";
 import {
   FIRST_AREA_ID,
@@ -25,6 +25,32 @@ function worldNormal(hit) {
 }
 
 const UP = new CANNON.Vec3(0, 1, 0);
+const blendTarget = new THREE.Quaternion();
+
+/** Physics always advances in steps of this size, whatever the frame rate. */
+const STEP = 1 / 60;
+
+// --- Drawing feel -------------------------------------------------------
+/** Pressing within this distance of a standing tile continues from it. */
+const SNAP_START = 0.72;
+/** Letting go within this distance of another line closes the join. */
+const SNAP_END = 1.0;
+/** The pen trails the pointer on a short leash, which irons out hand jitter. */
+const LEASH = 0.2;
+/** Pull back over the line this close to its path to erase it. */
+const ERASE_RADIUS = 0.3;
+
+// --- Wave ---------------------------------------------------------------
+/** Furthest a falling tile can knock the next one. */
+const REACH = TILE.spacing * 1.25;
+/** Ledges stop a wave; ramps carry it. Heights are between tile bases. */
+const MAX_CLIMB = 0.32;
+const MAX_DROP = 0.7;
+
+/** Distance over the ground plane; tiles are spaced by this, not by slope. */
+function flatDistance(a, b) {
+  return Math.hypot(a.x - b.x, a.z - b.z);
+}
 
 function flagOf(object) {
   let o = object;
@@ -69,12 +95,17 @@ export class Game {
     this.level = null;
     this.maxDraw = 0;
     this.puzzleSolved = false;
-    this.puzzleCheckTimer = null;
     this.worldBuild = null;
     this.strokes = [];
     this.current = null;
+    this.straight = false;
     this.fixtures = [];
     this.fixtureStroke = { tiles: this.fixtures };
+    this.startPrompt = null;
+    this.run = null;
+    this.waveCount = 0;
+    this.accumulator = 0;
+    this.fastForward = false;
     this.fireworkTimers = new Set();
     this._stockToastAt = 0;
     this.orbitKeys = new Set();
@@ -152,6 +183,8 @@ export class Game {
     this.surfaceRaycaster = new THREE.Raycaster();
     this.ghost = this.makeGhost();
     this.scene.add(this.ghost);
+    this.snapRing = this.makeRing(0x7ed0ff, 0.36);
+    this.stopRing = this.makeRing(0xff6a4a, 0.5);
     this.celebration = new Celebration(this.scene);
 
     this.bind();
@@ -173,6 +206,19 @@ export class Game {
     g.visible = false;
     g.userData.skipRay = true;
     return g;
+  }
+
+  makeRing(color, radius) {
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(radius, 0.035, 8, 32),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, depthTest: false })
+    );
+    ring.rotation.x = Math.PI / 2;
+    ring.renderOrder = 15;
+    ring.visible = false;
+    ring.userData.skipRay = true;
+    this.scene.add(ring);
+    return ring;
   }
 
   bind() {
@@ -212,8 +258,10 @@ export class Game {
     this.applyControlScheme(mode);
     document.body.classList.toggle("mode-pen", mode === "pen");
     document.body.classList.toggle("mode-camera", mode === "camera");
+    this.canvas.style.cursor = "";
     if (mode !== "pen") {
       this.ghost.visible = false;
+      this.snapRing.visible = false;
       this.endStroke();
     }
   }
@@ -223,7 +271,9 @@ export class Game {
     this.controls.enabled = !paused;
     if (paused) {
       this.clearOrbitKeys();
+      this.fastForward = false;
       this.ghost.visible = false;
+      this.snapRing.visible = false;
       this.endStroke();
     } else {
       this.applyControlScheme(this.mode);
@@ -408,7 +458,8 @@ export class Game {
     const specs = this.level?.layout?.fixtures;
     if (!Array.isArray(specs) || !specs.length) return;
     const now = performance.now();
-    for (const spec of specs) {
+    const starterIndex = this.level.layout.starter ?? 0;
+    for (const [index, spec] of specs.entries()) {
       const yaw = spec.yaw ?? 0;
       const forward = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
       const hint = new THREE.Vector3(spec.x, spec.y, spec.z);
@@ -417,18 +468,24 @@ export class Game {
       const foot = support.point;
       const quat = plantedQuaternion(forward, n);
       const pos = foot.clone().addScaledVector(n, TILE.h / 2);
-      const tile = createDomino(this.world, this.tileMat, "onyx", pos, quat);
+      const starter = index === starterIndex;
+      const tile = createDomino(this.world, this.tileMat, starter ? "starter" : "onyx", pos, quat);
       tile.mesh.scale.setScalar(1);
       tile.fixture = true;
+      tile.starter = starter;
       tile.forward = forward.clone();
       tile.surfaceNormal = n.clone();
       tile.startPos = pos.clone();
       tile.startQuat = quat.clone();
       tile.born = now - 500;
-      tile.nudges = 0;
       this.scene.add(tile.mesh);
       this.fixtures.push(tile);
     }
+    this.showStartPrompt();
+  }
+
+  starterTile() {
+    return this.fixtures.find((tile) => tile.starter) || null;
   }
 
   resetTile(tile) {
@@ -439,8 +496,11 @@ export class Game {
     tile.body.torque.setZero();
     tile.body.position.set(tile.startPos.x, tile.startPos.y, tile.startPos.z);
     tile.body.quaternion.set(tile.startQuat.x, tile.startQuat.y, tile.startQuat.z, tile.startQuat.w);
+    tile.body.previousPosition.copy(tile.body.position);
+    tile.body.previousQuaternion.copy(tile.body.quaternion);
     tile.body.sleep();
     tile.nudges = 0;
+    tile.live = false;
     tile.mesh.position.copy(tile.startPos);
     tile.mesh.quaternion.copy(tile.startQuat);
     tile.mesh.scale.setScalar(1);
@@ -461,9 +521,7 @@ export class Game {
     this.cancelFireworks();
     this.celebration?.reset();
     for (const tile of this.allTiles()) this.resetTile(tile);
-    for (const stroke of this.strokes) {
-      if (!stroke.prompt) this.addStartPrompt(stroke);
-    }
+    this.showStartPrompt();
     this.worldBuild?.resetGadgets?.();
     this.worldBuild?.resetOrbs?.();
     this.puzzleSolved = false;
@@ -472,6 +530,7 @@ export class Game {
   }
 
   disposeFixtures() {
+    this.removeStartPrompt();
     for (const tile of this.fixtures) disposeDomino(this.world, this.scene, tile);
     this.fixtures = [];
     this.fixtureStroke = { tiles: this.fixtures };
@@ -497,6 +556,8 @@ export class Game {
       drawnCount: this.drawnCount(),
       buttonPressed: Boolean(this.worldBuild?.goalButtons?.length) && this.worldBuild.goalButtons.every((btn) => btn.pressed),
       trapTriggered: Boolean(this.worldBuild?.traps?.some((trap) => trap.triggered)),
+      orderBroken: Boolean(this.worldBuild?.orderBroken),
+      syncBroken: Boolean(this.worldBuild?.syncBroken),
       strokeCount: this.strokes.length,
     };
   }
@@ -520,24 +581,39 @@ export class Game {
   }
 
   clearPuzzleCheck() {
-    if (this.puzzleCheckTimer != null) {
-      window.clearTimeout(this.puzzleCheckTimer);
-      this.puzzleCheckTimer = null;
-    }
+    this.run = null;
+    this.stopRing.visible = false;
   }
 
-  schedulePuzzleCheck(delay = 2400) {
-    if (!this.puzzleId) return;
-    this.clearPuzzleCheck();
-    this.puzzleCheckTimer = window.setTimeout(() => {
-      this.puzzleCheckTimer = null;
-      // Hold the verdict while a released marble is still on its way.
-      if (this.marbleRolling()) {
-        this.schedulePuzzleCheck(1000);
-        return;
-      }
-      this.checkPuzzle({ toast: true });
-    }, delay);
+  /**
+   * Judge the run once everything has come to rest, however long the wave
+   * takes, instead of after a fixed delay (long lines used to be called a
+   * miss while they were still falling).
+   */
+  updateVerdict() {
+    const run = this.run;
+    if (!run || this.puzzleSolved) return;
+    if (this.marbleRolling()) run.progressAt = this.world.time;
+    const busy = this.allTiles().some(
+      ({ body }) =>
+        body.sleepState !== CANNON.Body.SLEEPING &&
+        (body.angularVelocity.lengthSquared() > 0.6 || body.velocity.lengthSquared() > 0.12),
+    );
+    if (busy) run.quietSince = this.world.time;
+    // Leaning tiles can shiver for ages, so a wave that has not knocked
+    // anything over for a while is finished even if something still twitches.
+    const idle = this.world.time - run.progressAt;
+    if (idle < 1 || (this.world.time - run.quietSince < 0.8 && idle < 3)) return;
+    const last = run.last;
+    this.run = null;
+    const result = this.checkPuzzle({ toast: true });
+    if (result && !result.success && last) {
+      // Show where the wave died so it is clear what to fix.
+      const p = last.body.position;
+      const floor = this.surfaceBelow(p)?.point.y ?? p.y;
+      this.stopRing.position.set(p.x, floor + 0.06, p.z);
+      this.stopRing.visible = true;
+    }
   }
 
   marbleRolling() {
@@ -604,15 +680,17 @@ export class Game {
 
   surfaceBelow(point) {
     if (!this.worldBuild?.drawables.length) return null;
+    const ground = this.worldBuild.terrainAt(point.x, point.z);
     const origin = new THREE.Vector3(point.x, Math.max(point.y + 8, 24), point.z);
     this.surfaceRaycaster.set(origin, new THREE.Vector3(0, -1, 0));
     this.surfaceRaycaster.far = 60;
-    const hits = this.surfaceRaycaster.intersectObjects(this.worldBuild.drawables, false);
-    for (const hit of hits) {
+    const built = this.worldBuild.drawables.filter((mesh) => !mesh.userData.terrain);
+    for (const hit of this.surfaceRaycaster.intersectObjects(built, false)) {
+      if (ground && ground.point.y > hit.point.y) break;
       const normal = worldNormal(hit);
       if (normal.y > 0.35) return { point: hit.point.clone(), normal };
     }
-    return null;
+    return ground;
   }
 
   onDown(e) {
@@ -620,60 +698,312 @@ export class Game {
     if (e.button !== 0) return;
     this.downAt = { x: e.clientX, y: e.clientY, t: performance.now() };
     if (this.mode !== "pen") return;
+    this.canvas.setPointerCapture(e.pointerId);
+    this.straight = e.shiftKey;
+    const target = this.penTarget(e);
+    // Pressed on a hedge or a rock: the line starts once the pen is off it.
+    this.penWaiting = !target;
+    if (target) this.beginStroke(target.point, target.tile);
+  }
+
+  onMove(e) {
+    if (this.paused) return;
+    if (this.mode !== "pen") {
+      // Tiles can be clicked in Hand mode; let the cursor say so.
+      if (!e.buttons) this.canvas.style.cursor = this.tileAt(e) ? "pointer" : "";
+      return;
+    }
+    const target = this.penTarget(e);
+    this.straight = e.shiftKey;
+    if (this.penWaiting && target && e.buttons & 1) {
+      this.penWaiting = false;
+      this.beginStroke(target.point, target.tile);
+    }
+    if (this.current) {
+      // Over another tile the line waits: let go to join it, or carry on past.
+      this.current.aim = target?.tile || null;
+      if (target && !target.tile) this.extendStroke(target.point);
+    }
+    this.updateGhost(target);
+  }
+
+  /** What the pen is pointing at: a spot on the ground, or a standing tile. */
+  penTarget(e) {
+    const found = this.tileAt(e);
+    const ours = found && (found.tile === this.current?.anchor || this.current?.tiles.includes(found.tile));
+    if (found && !ours && this.isStanding(found.tile)) {
+      return { point: this.footOf(found.tile), tile: found.tile };
+    }
+    const hit = this.hitAt(e);
+    return hit ? { point: hit.point.clone(), tile: null } : null;
+  }
+
+  tileAt(e) {
+    this.ndc(e);
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const hit = this.raycaster.intersectObjects(this.allTiles().map((tile) => tile.mesh), false)[0];
+    if (!hit) return null;
+    const found = this.findTile(hit.object);
+    return found ? { ...found, hit } : null;
+  }
+
+  footOf(tile) {
+    const n = tile.surfaceNormal || new THREE.Vector3(0, 1, 0);
+    return tile.startPos.clone().addScaledVector(n, -TILE.h / 2);
+  }
+
+  /** Nearest standing tile to a ground point, optionally skipping some. */
+  nearestTile(point, radius, skip = null) {
+    let best = null;
+    let bestD = radius;
+    for (const tile of this.allTiles()) {
+      if (skip?.has(tile) || !this.isStanding(tile)) continue;
+      if (Math.abs(tile.startPos.y - TILE.h / 2 - point.y) > 0.8) continue;
+      const d = flatDistance(tile.startPos, point);
+      if (d < bestD) {
+        best = tile;
+        bestD = d;
+      }
+    }
+    return best;
+  }
+
+  /** Preview the next tile, and ring the tile a new line would snap to. */
+  updateGhost(target) {
+    const ghost = this.ghost;
+    this.snapRing.visible = false;
+    if (!target) {
+      ghost.visible = false;
+      return;
+    }
+    const drawing = this.current;
+    const snap = drawing
+      ? this.nearestTile(target.point, SNAP_END, new Set([...drawing.tiles, drawing.anchor]))
+      : target.tile || this.nearestTile(target.point, SNAP_START);
+    if (snap) {
+      this.snapRing.position.copy(this.footOf(snap));
+      this.snapRing.position.y += 0.05;
+      this.snapRing.visible = true;
+    }
+    if (snap && !drawing) {
+      ghost.visible = false;
+      return;
+    }
+    const support = this.surfaceBelow(target.point);
+    if (!support) {
+      ghost.visible = false;
+      return;
+    }
+    const from = drawing?.path[Math.max(0, drawing.path.length - 3)];
+    const forward = from ? target.point.clone().sub(from) : new THREE.Vector3(0, 0, 1);
+    forward.y = 0;
+    const atCap = this.remaining() <= 0;
+    ghost.visible = true;
+    ghost.position.copy(support.point).addScaledVector(support.normal, TILE.h / 2);
+    ghost.quaternion.copy(plantedQuaternion(forward, support.normal));
+    ghost.material.color.setHex(atCap || this.blocked(support.point) || this.forbiddenAt(support.point) ? 0xc45a3a : 0xf3ead3);
+    ghost.material.opacity = atCap ? 0.22 : 0.38;
+  }
+
+  forbiddenAt(foot) {
+    const zone = this.level?.layout?.forbidden;
+    return Boolean(zone && inRadius(foot, zone));
+  }
+
+  /**
+   * Start a line at a ground point. Starting on (or right beside) a standing
+   * tile continues from that tile with exact spacing, so joins and forks never
+   * have a gap. Starting on the end of your newest line picks that line back
+   * up, which also lets you pull it back to erase.
+   */
+  beginStroke(point, tile = null) {
+    if (this.current) this.endStroke();
+    this.stopRing.visible = false;
+    const anchor = tile || this.nearestTile(point, SNAP_START);
+    const newest = this.strokes[this.strokes.length - 1];
+    if (anchor && newest && newest.tiles[newest.tiles.length - 1] === anchor) {
+      this.strokes.pop();
+      this.current = newest;
+      newest.joined = null;
+      this.relayStroke();
+      return true;
+    }
     if (this.remaining() <= 0) {
       this.toastStock();
-      return;
+      return false;
     }
     const maxStrokes = this.level?.maxStrokes;
     if (maxStrokes != null && this.strokes.length >= maxStrokes) {
       this.emit({ toastLines: maxStrokes });
-      return;
+      return false;
     }
-    const hit = this.hitAt(e);
-    if (!hit) return;
-    this.canvas.setPointerCapture(e.pointerId);
-    this.current = {
-      points: [hit.point.clone()],
-      tiles: [],
-      trail: this.makeTrail(),
-      last: hit.point.clone(),
-    };
-    this.scene.add(this.current.trail);
-    this.tryPlace(hit.point, worldNormal(hit));
-    this.current.last = hit.point.clone();
+    const start = anchor ? this.footOf(anchor) : point.clone();
+    const trail = this.makeTrail();
+    this.current = { path: [start], tiles: [], trail, anchor, joined: null, spacing: TILE.spacing };
+    this.scene.add(trail);
+    this.relayStroke();
+    return true;
   }
 
-  onMove(e) {
-    if (this.mode === "pen") {
-      const hit = this.hitAt(e);
-      if (hit) {
-        const n = worldNormal(hit);
-        const foot = hit.point;
-        const forbidden = this.level?.layout?.forbidden && inRadius(foot, this.level.layout.forbidden);
-        const atCap = this.remaining() <= 0;
-        const blocked = this.blocked(foot);
-        this.ghost.visible = true;
-        this.ghost.position.copy(foot).addScaledVector(n, TILE.h / 2);
-        this.ghost.quaternion.copy(plantedQuaternion(new THREE.Vector3(0, 0, 1), n));
-        this.ghost.material.color.setHex(atCap || blocked || forbidden ? 0xc45a3a : 0xf3ead3);
-        this.ghost.material.opacity = atCap ? 0.22 : 0.38;
-      } else {
-        this.ghost.visible = false;
-      }
-      if (this.current && hit) {
-        const p = hit.point;
-        const last = this.current.points[this.current.points.length - 1];
-        if (last.distanceTo(p) > 0.08) {
-          this.current.points.push(p.clone());
-          this.updateTrail(this.current);
-          this.fillFrom(this.current.last, p, worldNormal(hit));
-        }
+  /** Move the pen to a new ground point. */
+  extendStroke(point) {
+    const stroke = this.current;
+    if (!stroke) return;
+    const path = stroke.path;
+    if (this.straight) {
+      // Shift: one straight, freely swinging segment from where it was pressed.
+      if (stroke.straightFrom == null) stroke.straightFrom = path.length;
+      path.length = stroke.straightFrom;
+      if (flatDistance(path[path.length - 1], point) > 0.05) path.push(point.clone());
+      this.relayStroke();
+      return;
+    }
+    stroke.straightFrom = null;
+    const kept = this.eraseIndex(path, point);
+    if (kept >= 0) {
+      path.length = kept + 1;
+    } else {
+      let end = path[path.length - 1];
+      let gap = flatDistance(end, point) - LEASH;
+      if (gap < 0.04) return;
+      while (gap > 0) {
+        const move = Math.min(gap, 0.16);
+        const total = flatDistance(end, point);
+        end = end.clone().lerp(point, move / total);
+        path.push(end);
+        gap -= move;
       }
     }
+    this.relayStroke();
+  }
+
+  /**
+   * If the pointer has been pulled back over the recent part of the line,
+   * return the path index to keep up to; otherwise -1. Only the last couple of
+   * tiles count, so a line may still loop across itself.
+   */
+  eraseIndex(path, point) {
+    let behind = 0;
+    let best = -1;
+    let bestD = ERASE_RADIUS;
+    for (let i = path.length - 2; i >= 0; i--) {
+      behind += flatDistance(path[i], path[i + 1]);
+      if (behind > 2.2) break;
+      if (behind < LEASH + 0.2) continue;
+      const d = flatDistance(path[i], point);
+      if (d < bestD) {
+        best = i;
+        bestD = d;
+      }
+    }
+    return best;
+  }
+
+  /** Evenly spaced tile spots along a path, measured over the ground plane. */
+  samplePath(path, spacing, skipFirst) {
+    const spots = [];
+    let want = skipFirst ? spacing : 0;
+    let walked = 0;
+    if (!skipFirst) {
+      spots.push(path[0].clone());
+      want = spacing;
+    }
+    for (let i = 1; i < path.length; i++) {
+      const seg = flatDistance(path[i - 1], path[i]);
+      while (seg > 0 && walked + seg >= want - 1e-6) {
+        spots.push(path[i - 1].clone().lerp(path[i], (want - walked) / seg));
+        want += spacing;
+      }
+      walked += seg;
+    }
+    return spots;
+  }
+
+  /**
+   * Make the current stroke's tiles match its path: add, remove or turn only
+   * what changed. Every spot is dropped onto the ground below it, so a quick
+   * stroke never builds a bridge through the air between terraces.
+   */
+  relayStroke() {
+    const stroke = this.current;
+    if (!stroke) return;
+    const spots = this.samplePath(stroke.path, stroke.spacing, Boolean(stroke.anchor));
+    if (stroke.joined && spots.length) {
+      // The last spot is the joined tile itself.
+      const last = spots[spots.length - 1];
+      if (flatDistance(last, stroke.joined.startPos) < stroke.spacing * 0.6) spots.pop();
+    }
+    const old = stroke.tiles;
+    const kept = [];
+    let changed = false;
+    // Tiles already standing on an unchanged spot stay; the rest go first so
+    // they do not block their own replacements.
+    let same = 0;
+    while (same < old.length && old[same].spot < spots.length && flatDistance(old[same].want, spots[old[same].spot]) < 0.02) same++;
+    for (let i = same; i < old.length; i++) {
+      disposeDomino(this.world, this.scene, old[i]);
+      changed = true;
+    }
+    kept.push(...old.slice(0, same));
+    stroke.tiles = kept;
+    let next = same ? kept[same - 1].spot + 1 : 0;
+    let outOfStock = false;
+    for (; next < spots.length; next++) {
+      if (this.remaining() <= 0) {
+        outOfStock = true;
+        break;
+      }
+      if (this.placeTile(spots[next], next)) changed = true;
+    }
+    if (outOfStock) this.toastStock();
+    this.faceTiles(stroke, same - 1);
+    this.updateTrail(stroke);
+    if (changed) this.emit();
+  }
+
+  /** Turn tiles (from index `from`) to the average of the way in and out. */
+  faceTiles(stroke, from = stroke.tiles.length - 3) {
+    const { tiles, anchor, joined } = stroke;
+    for (let i = Math.max(0, from); i < tiles.length; i++) {
+      const tile = tiles[i];
+      const before = i > 0 ? tiles[i - 1].startPos : anchor?.startPos || tile.startPos;
+      const after = i < tiles.length - 1 ? tiles[i + 1].startPos : joined?.startPos || tile.startPos;
+      const forward = after.clone().sub(before);
+      forward.y = 0;
+      if (forward.lengthSq() < 1e-6) forward.set(0, 0, 1);
+      forward.normalize();
+      if (tile.forward && tile.forward.dot(forward) > 0.9995) continue;
+      tile.forward = forward;
+      const q = plantedQuaternion(forward, tile.surfaceNormal);
+      tile.startQuat = q.clone();
+      tile.body.quaternion.set(q.x, q.y, q.z, q.w);
+      tile.body.previousQuaternion.copy(tile.body.quaternion);
+      tile.mesh.quaternion.copy(q);
+    }
+  }
+
+  /** Draw a whole line from ground points (used by the level tests). */
+  drawLine(points, { straight = true } = {}) {
+    const at = ([x, z]) => {
+      const support = this.surfaceBelow({ x, y: 20, z });
+      return support ? support.point : new THREE.Vector3(x, 0, z);
+    };
+    this.straight = false;
+    if (!this.beginStroke(at(points[0]))) return null;
+    const stroke = this.current;
+    for (const p of points.slice(1)) {
+      if (straight) {
+        stroke.path.push(at(p));
+        this.relayStroke();
+      } else this.extendStroke(at(p));
+    }
+    this.endStroke();
+    return stroke;
   }
 
   onUp(e) {
     const wasPen = this.mode === "pen";
+    this.penWaiting = false;
     this.endStroke();
     const down = this.downAt;
     this.downAt = null;
@@ -684,30 +1014,82 @@ export class Game {
     this.tipAt(e);
   }
 
+  /** Click a tile to push it away from the side you clicked. */
   tipAt(e) {
-    this.ndc(e);
-    this.raycaster.setFromCamera(this.pointer, this.camera);
-    const hits = this.raycaster.intersectObjects(this.allTiles().map((tile) => tile.mesh), false);
-    if (!hits.length) return false;
-    const found = this.findTile(hits[0].object);
+    const found = this.tileAt(e);
     if (!found || !this.isStanding(found.tile)) return false;
-    return this.startCascade(found.stroke, found.index);
+    const tile = found.tile;
+    let sign = 1;
+    if (!tile.starter) {
+      const facing = worldNormal(found.hit).applyQuaternion(tile.mesh.quaternion).dot(tile.forward);
+      if (facing > 0.4) sign = -1;
+    }
+    return this.startCascade(found.stroke, found.index, sign);
   }
 
   endStroke() {
-    if (this.current) {
-      if (this.current.tiles.length) {
-        this.strokes.push(this.current);
-        this.addStartPrompt(this.current);
-      }
-      else if (this.current.trail) this.scene.remove(this.current.trail);
-      this.current = null;
-      this.emit();
+    const stroke = this.current;
+    if (!stroke) return;
+    this.joinStroke(stroke);
+    this.current = null;
+    this.snapRing.visible = false;
+    if (stroke.tiles.length) {
+      this.strokes.push(stroke);
+      this.emit({ toastGap: this.hasGap(stroke) });
+      return;
     }
+    this.scene.remove(stroke.trail);
+    stroke.trail.geometry.dispose();
+    this.emit();
   }
 
-  addStartPrompt(stroke) {
-    if (!stroke?.tiles.length || stroke.prompt) return;
+  /**
+   * When a line is let go close to another standing tile, run it right up to
+   * that tile and spread the spacing evenly so the wave carries across.
+   */
+  joinStroke(stroke) {
+    if (!stroke.tiles.length || stroke.joined) return;
+    const end = stroke.path[stroke.path.length - 1];
+    const skip = new Set([...stroke.tiles, stroke.anchor]);
+    const target = stroke.aim || this.nearestTile(end, SNAP_END, skip);
+    if (!target) return;
+    const foot = this.footOf(target);
+    const tail = stroke.tiles[stroke.tiles.length - 1];
+    // Only join tiles ahead of the line, not ones it has just passed.
+    const ahead = foot.clone().sub(tail.startPos);
+    ahead.y = 0;
+    const gap = ahead.length();
+    if (gap < 1e-3 || ahead.normalize().dot(tail.forward) < 0.1) return;
+    const path = [...stroke.path.slice(0, -1), end, foot];
+    let length = 0;
+    for (let i = 1; i < path.length; i++) length += flatDistance(path[i - 1], path[i]);
+    // Prefer stretching the tiles already laid over spending another one.
+    const steps = stroke.tiles[stroke.tiles.length - 1].spot + (stroke.anchor ? 2 : 1);
+    let count = length / steps <= REACH * 0.94 ? steps : Math.ceil(length / TILE.spacing - 0.08);
+    const spend = count - steps;
+    if (spend > this.remaining() || length / count > REACH * 0.94 || length / count < 0.4) return;
+    stroke.path = path;
+    stroke.joined = target;
+    stroke.spacing = length / count;
+    this.relayStroke();
+  }
+
+  /** "gap" or "ledge" if the wave cannot run the whole line, else null. */
+  hasGap(stroke) {
+    const chain = stroke.anchor ? [stroke.anchor, ...stroke.tiles] : stroke.tiles;
+    for (let i = 1; i < chain.length; i++) {
+      const a = chain[i - 1].startPos;
+      const b = chain[i].startPos;
+      if (b.y - a.y > MAX_CLIMB || a.y - b.y > MAX_DROP) return "ledge";
+      if (flatDistance(a, b) > REACH) return "gap";
+    }
+    return null;
+  }
+
+  /** The floating label over the gold starter tile. */
+  showStartPrompt() {
+    const tile = this.starterTile();
+    if (!tile || this.startPrompt) return;
     const canvas = document.createElement("canvas");
     canvas.width = 320;
     canvas.height = 96;
@@ -732,52 +1114,43 @@ export class Game {
     ctx.closePath();
     ctx.fill();
     ctx.shadowColor = "transparent";
-    ctx.fillStyle = "#f4eee4";
-    ctx.font = "700 28px Figtree, system-ui, sans-serif";
+    ctx.fillStyle = "#ffd76a";
+    ctx.font = "800 42px Figtree, system-ui, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
-    ctx.fillText("Space to tip", 160, 43);
+    ctx.fillText("Start · Space", 160, 44, 268);
 
     const texture = new THREE.CanvasTexture(canvas);
     texture.colorSpace = THREE.SRGBColorSpace;
     texture.minFilter = THREE.LinearFilter;
-    const material = new THREE.SpriteMaterial({
-      map: texture,
-      transparent: true,
-      depthTest: false,
-      depthWrite: false,
-    });
+    const material = new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: false, depthWrite: false });
     const sprite = new THREE.Sprite(material);
     sprite.scale.set(1.55, 0.46, 1);
     sprite.center.set(0.5, 0);
     sprite.renderOrder = 20;
     sprite.userData.skipRay = true;
     this.scene.add(sprite);
-    stroke.prompt = { sprite, material, texture };
-    this.updateStartPrompt(stroke);
+    this.startPrompt = { sprite, material, texture };
+    this.updateStartPrompt();
   }
 
-  updateStartPrompt(stroke) {
-    if (!stroke.prompt || !stroke.tiles.length) return;
-    const first = stroke.tiles[0];
-    if (!this.isStanding(first)) {
-      this.removeStartPrompt(stroke);
+  updateStartPrompt() {
+    const tile = this.starterTile();
+    if (!this.startPrompt || !tile) return;
+    if (!this.isStanding(tile)) {
+      this.removeStartPrompt();
       return;
     }
     const bob = Math.sin(this.clock.elapsedTime * 3.2) * 0.05;
-    stroke.prompt.sprite.position.set(
-      first.mesh.position.x,
-      first.mesh.position.y + TILE.h * 0.62 + 0.16 + bob,
-      first.mesh.position.z,
-    );
+    this.startPrompt.sprite.position.set(tile.startPos.x, tile.startPos.y + TILE.h * 0.62 + 0.16 + bob, tile.startPos.z);
   }
 
-  removeStartPrompt(stroke) {
-    if (!stroke?.prompt) return;
-    this.scene.remove(stroke.prompt.sprite);
-    stroke.prompt.texture.dispose();
-    stroke.prompt.material.dispose();
-    stroke.prompt = null;
+  removeStartPrompt() {
+    if (!this.startPrompt) return;
+    this.scene.remove(this.startPrompt.sprite);
+    this.startPrompt.texture.dispose();
+    this.startPrompt.material.dispose();
+    this.startPrompt = null;
   }
 
   makeTrail() {
@@ -792,101 +1165,66 @@ export class Game {
   }
 
   updateTrail(stroke) {
-    const pts = stroke.points.map((p) => p.clone().add(new THREE.Vector3(0, 0.04, 0)));
+    const pts = stroke.path.map((p) => p.clone().add(new THREE.Vector3(0, 0.04, 0)));
     stroke.trail.geometry.dispose();
     stroke.trail.geometry = new THREE.BufferGeometry().setFromPoints(pts);
   }
 
-  fillFrom(from, to, normal) {
-    const dist = from.distanceTo(to);
-    if (dist < TILE.spacing) return;
-    const dir = to.clone().sub(from).normalize();
-    let acc = TILE.spacing;
-    let last = from;
-    while (acc <= dist + 1e-6) {
-      const p = from.clone().addScaledVector(dir, acc);
-      this.tryPlace(p, normal, dir);
-      last = p;
-      acc += TILE.spacing;
+  /** Too close to the foot of a ledge or a ramp's side for a tile to fit. */
+  cramped(foot) {
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4;
+      const side = this.surfaceBelow({ x: foot.x + Math.cos(a) * 0.23, y: foot.y, z: foot.z + Math.sin(a) * 0.23 });
+      if (side && side.point.y - foot.y > 0.22) return true;
     }
-    this.current.last = last;
+    return false;
   }
 
   blocked(pos) {
     if (!this.worldBuild) return true;
+    if (this.cramped(pos)) return true;
     for (const pad of [...this.worldBuild.goalButtons, ...this.worldBuild.traps, ...this.worldBuild.switches]) {
       const dx = pos.x - pad.x;
       const dz = pos.z - pad.z;
       if (dx * dx + dz * dz < pad.radius * pad.radius) return true;
     }
     for (const ob of this.worldBuild.obstacles) {
-      const dx = pos.x - ob.object.position.x;
-      const dz = pos.z - ob.object.position.z;
-      if (dx * dx + dz * dz < ob.radius * ob.radius) return true;
+      if (this.worldBuild.inObstacle(ob, pos.x, pos.y, pos.z)) return true;
     }
-    const occupy = TILE.spacing * 0.72;
+    const occupy = TILE.spacing * 0.7;
     const occupy2 = occupy * occupy;
     for (const tile of this.allTiles()) {
-      const dx = tile.mesh.position.x - pos.x;
-      const dz = tile.mesh.position.z - pos.z;
+      const dx = tile.body.position.x - pos.x;
+      const dz = tile.body.position.z - pos.z;
       if (dx * dx + dz * dz < occupy2) return true;
     }
     return false;
   }
 
-  tryPlace(point, normal, tangent) {
-    if (!this.current) return false;
-    if (this.drawnCount() >= this.maxDraw) {
-      this.toastStock();
-      return false;
-    }
-    // Every interpolated stroke sample is re-projected vertically. This keeps
-    // quick strokes from building a bridge of tiles through the air between
-    // terraces or across terrain height changes.
-    const support = this.surfaceBelow(point);
-    if (!support) return false;
+  /** Stand one tile of the current stroke at a path spot, if it fits there. */
+  placeTile(spot, index) {
+    const support = this.surfaceBelow(spot);
+    if (!support) return null;
     const n = support.normal;
-    if (n.y < 0.45) return false;
     const foot = support.point;
-    if (this.level?.layout?.forbidden && inRadius(foot, this.level.layout.forbidden)) return false;
-    if (this.blocked(foot)) return false;
-    let forward = tangent
-      ? tangent.clone()
-      : this.current.tiles.length
-        ? foot.clone().sub(this.current.tiles[this.current.tiles.length - 1].mesh.position)
-        : new THREE.Vector3(0, 0, 1);
-    forward.y = 0;
-    if (forward.lengthSq() < 1e-6) forward.set(0, 0, 1);
-    forward.normalize();
-    const quat = plantedQuaternion(forward, n);
+    if (this.forbiddenAt(foot) || this.blocked(foot)) return null;
     const pos = foot.clone().addScaledVector(n, TILE.h / 2);
+    const quat = plantedQuaternion(new THREE.Vector3(0, 0, 1), n);
     const tile = createDomino(this.world, this.tileMat, this.color, pos, quat);
     this.scene.add(tile.mesh);
-    tile.forward = forward.clone();
+    tile.spot = index;
+    tile.want = spot.clone();
+    tile.forward = null;
     tile.surfaceNormal = n.clone();
     tile.startPos = pos.clone();
     tile.startQuat = quat.clone();
     this.current.tiles.push(tile);
-    if (this.current.tiles.length === 2) {
-      const a = this.current.tiles[0];
-      const f = tile.mesh.position.clone().sub(a.mesh.position);
-      f.y = 0;
-      if (f.lengthSq() > 1e-6) {
-        f.normalize();
-        a.forward = f.clone();
-        const q = plantedQuaternion(f, a.surfaceNormal || new THREE.Vector3(0, 1, 0));
-        a.mesh.quaternion.copy(q);
-        a.body.quaternion.set(q.x, q.y, q.z, q.w);
-        a.startQuat = q.clone();
-      }
-    }
     const now = performance.now();
     if (!this._lastPlaceSound || now - this._lastPlaceSound > 45) {
       placeSound();
       this._lastPlaceSound = now;
     }
-    this.emit();
-    return true;
+    return tile;
   }
 
   findTile(mesh) {
@@ -970,21 +1308,32 @@ export class Game {
     for (const tile of this.allTiles()) tile.nudges = 0;
   }
 
-  startCascade(stroke, startIndex = 0) {
+  /**
+   * Tip one tile. Only the gold starter begins the live wave that buttons and
+   * switches answer to; any other tile can still be knocked over for fun.
+   */
+  startCascade(stroke, startIndex = 0, dirSign = 1) {
     if (!stroke?.tiles.length) return false;
-    this.cancelCascade();
-    this.removeStartPrompt(stroke);
-    const first = Math.max(0, Math.min(startIndex, stroke.tiles.length - 1));
-    this.impulse(stroke.tiles[first], true);
-    this.schedulePuzzleCheck(this.level?.gimmick === "marble" ? 3600 : 2400);
+    const tile = stroke.tiles[Math.max(0, Math.min(startIndex, stroke.tiles.length - 1))];
+    if (!this.isStanding(tile)) return false;
+    this.stopRing.visible = false;
+    this.impulse(tile, true, dirSign);
+    tile.nudges = 1;
+    tile.nudgedAt = this.world.time;
+    this.waveCount = 0;
+    if (tile.starter) {
+      tile.live = true;
+      this.removeStartPrompt();
+      this.run = { quietSince: this.world.time, progressAt: this.world.time, last: tile };
+    }
     return true;
   }
 
+  /** Tip the gold starter. Returns "tipped", or "spent" if it is already down. */
   tipFirst() {
-    const stroke = this.strokes[this.strokes.length - 1];
-    if (stroke) return this.startCascade(stroke, 0);
-    if (this.fixtures.length) return this.startCascade(this.fixtureStroke, 0);
-    return false;
+    const index = this.fixtures.findIndex((tile) => tile.starter);
+    if (index === -1) return "none";
+    return this.startCascade(this.fixtureStroke, index) ? "tipped" : "spent";
   }
 
   undo() {
@@ -992,7 +1341,6 @@ export class Game {
     this.clearPuzzleCheck();
     const stroke = this.strokes.pop();
     if (!stroke) return;
-    this.removeStartPrompt(stroke);
     for (const tile of stroke.tiles) disposeDomino(this.world, this.scene, tile);
     if (stroke.trail) {
       this.scene.remove(stroke.trail);
@@ -1007,7 +1355,6 @@ export class Game {
     this.clearPuzzleCheck();
     this.cancelFireworks();
     for (const stroke of this.strokes) {
-      this.removeStartPrompt(stroke);
       for (const tile of stroke.tiles) disposeDomino(this.world, this.scene, tile);
       if (stroke.trail) {
         this.scene.remove(stroke.trail);
@@ -1021,6 +1368,7 @@ export class Game {
       this.current = null;
     }
     this.resetFixtures();
+    this.showStartPrompt();
     this.celebration?.reset();
     if (sound) {
       this.worldBuild?.resetGadgets?.();
@@ -1062,15 +1410,14 @@ export class Game {
       return dx * dx + dy * dy + dz * dz <= r2;
     };
     for (const tile of this.allTiles()) {
-      if (this.isStanding(tile)) continue;
+      if (!tile.live || this.isStanding(tile)) continue;
       if (hitPoint(tile.body.position)) return true;
     }
-    return false;
+    return this.worldBuild.marbles.some((m) => m.live && !m.held && hitPoint(m.body.position));
   }
 
-  /** True when a fallen tile or the marble is resting on/over a pad. */
-  padHit(pad, contact = false) {
-    if (contact) return true;
+  /** What is lying on a pad: "live" (part of the wave), "dead", or null. */
+  padHit(pad) {
     const r2 = pad.radius * pad.radius;
     const near = (p) => {
       const dx = p.x - pad.x;
@@ -1078,10 +1425,14 @@ export class Game {
       const dy = p.y - pad.y;
       return dx * dx + dz * dz <= r2 && dy < TILE.h + 0.55 && dy > -0.4;
     };
+    if (this.worldBuild.marbles.some((m) => !m.held && m.live && near(m.body.position))) return "live";
+    let dead = false;
     for (const tile of this.allTiles()) {
-      if (!this.isStanding(tile) && near(tile.body.position)) return true;
+      if (this.isStanding(tile) || !near(tile.body.position)) continue;
+      if (tile.live) return "live";
+      dead = true;
     }
-    return this.worldBuild.marbles.some((m) => !m.held && near(m.body.position));
+    return dead ? "dead" : null;
   }
 
   /**
@@ -1094,19 +1445,12 @@ export class Game {
     if (!build) return;
     for (const zone of build.switches) {
       if (zone.triggered) continue;
-      let hit = false;
-      for (const tile of this.allTiles()) {
-        if (this.isStanding(tile)) continue;
-        const p = tile.body.position;
-        const dx = p.x - zone.x;
-        const dz = p.z - zone.z;
-        if (dx * dx + dz * dz <= zone.radius * zone.radius && Math.abs(p.y - zone.y) < TILE.h + 0.55) hit = true;
-      }
-      if (hit && build.triggerSwitch(zone)) {
+      const hit = this.padHit(zone);
+      if (hit === "dead") this.warnDead(zone);
+      if (hit === "live" && build.triggerSwitch(zone)) {
         switchSound();
         this.emit({ switchReleased: true });
-        // The marble takes a while to come down the tower.
-        if (this.puzzleCheckTimer != null) this.schedulePuzzleCheck(2400);
+        if (this.run) this.run.progressAt = this.world.time;
       }
     }
     for (const marble of build.marbles) {
@@ -1124,10 +1468,18 @@ export class Game {
         const dist = Math.hypot(dx, dz);
         if (dist > marble.radius + 0.34 || Math.abs(mp.y - tip.y) > 0.5) continue;
         if ((up.x * dx + up.z * dz) / (lean * Math.max(dist, 1e-3)) < 0.2) continue;
-        build.releaseMarble(marble, { x: (up.x / lean) * 2.0, y: 0, z: (up.z / lean) * 2.0 });
+        build.releaseMarble(marble, { x: (up.x / lean) * 2.0, y: 0, z: (up.z / lean) * 2.0 }, tile.live);
         break;
       }
     }
+  }
+
+  /** Say why nothing happened, once per run, when a stray tile hits a pad. */
+  warnDead(pad) {
+    if (pad.warned) return;
+    pad.warned = true;
+    deadSound();
+    this.emit({ deadWave: true });
   }
 
   updateButton() {
@@ -1137,23 +1489,45 @@ export class Game {
     for (const trap of build.traps || []) {
       if (trap.triggered || !this.padHit(trap)) continue;
       build.triggerTrap(trap);
-      trapSound();
-      this.clearPuzzleCheck();
-      this.emit({ result: { success: false, reason: "trap-touched" }, toast: true });
+      this.failRun("trap-touched");
     }
     const buttons = build.goalButtons || [];
     let pressedNow = null;
     for (const btn of buttons) {
-      if (btn.pressed || !this.padHit(btn, btn.contact)) continue;
+      if (btn.pressed) continue;
+      const hit = btn.contact ? "live" : this.padHit(btn);
+      if (hit === "dead") this.warnDead(btn);
+      if (hit !== "live") continue;
+      if (this.level?.keyOrbs && this.collectedCount() < build.scoreOrbs.length) {
+        // The tile stays on the pad, so it presses as soon as it unlocks.
+        if (!btn.warned) {
+          btn.warned = true;
+          deadSound();
+          this.emit({ locked: true });
+        }
+        continue;
+      }
+      if (this.level?.ordered && !build.orderBroken && buttons.slice(0, buttons.indexOf(btn)).some((b) => !b.pressed)) {
+        build.orderBroken = true;
+        this.failRun("wrong-order");
+      }
       if (build.pressGoalButton(btn)) pressedNow = btn;
+    }
+    if (this.level?.syncWindow && buttons.some((b) => b.pressed) && !build.syncBroken) {
+      build.syncStart ??= this.world.time;
+      if (this.world.time - build.syncStart > this.level.syncWindow && buttons.some((b) => !b.pressed)) {
+        build.syncBroken = true;
+        this.failRun("out-of-sync");
+      }
     }
     if (!pressedNow) return;
     buttonSound();
     const left = buttons.filter((btn) => !btn.pressed).length;
     if (left > 0) {
-      this.emit({ buttonsLeft: left });
+      if (!build.orderBroken) this.emit({ buttonsLeft: left });
       return;
     }
+    if (build.orderBroken || build.syncBroken) return;
     const result = this.checkPuzzle({ toast: true });
     if (result && !result.success) return;
     this.celebration.start(new THREE.Vector3(pressedNow.x, pressedNow.y + 0.12, pressedNow.z));
@@ -1162,19 +1536,47 @@ export class Game {
     this.queueFirework(340);
   }
 
+  /** A rule was broken: say so now rather than waiting for the wave to end. */
+  failRun(reason) {
+    trapSound();
+    this.clearPuzzleCheck();
+    this.emit({ result: { success: false, reason }, toast: true });
+  }
+
+  /** Tiles physically knocked over by the wave are part of it too. */
+  spreadLive() {
+    for (const { bi, bj } of this.world.contacts) {
+      const a = bi.owner;
+      const b = bj.owner;
+      if (!a || !b || a.live === b.live) continue;
+      const from = a.live ? a : b;
+      const to = a.live ? b : a;
+      if (to.held || !to.mesh || from.body.sleepState === CANNON.Body.SLEEPING) continue;
+      if (to.startPos && this.isStanding(to)) continue;
+      if (to.body.velocity.lengthSquared() < 0.09) continue;
+      this.markLive(to);
+    }
+  }
+
+  markLive(tile) {
+    tile.live = true;
+    if (!this.run) return;
+    this.run.progressAt = this.world.time;
+    if (tile.startPos) this.run.last = tile;
+  }
+
   /**
    * Keeps a domino wave going. Pure collision runs are fragile in cannon: tiles
    * often come to rest leaning on the next one at ~30 degrees and the chain
-   * jams. A tile that is visibly falling, or leaning, passes the wave to the
-   * upright tile it leans towards, pushing it the same way the wave travels.
+   * jams. So a tile that has fallen far enough to be touching the next upright
+   * tile in its path hands the wave on to it.
    * Tiles that fell earlier and are lying flat at rest never push, so a fresh
    * line drawn beside an old run is not knocked over.
    */
   nudgeFromFallen() {
-    const tiles = this.allTiles();
     const pushers = [];
     const upright = [];
-    for (const tile of tiles) {
+    for (const tile of this.allTiles()) {
       const body = tile.body;
       const up = body.quaternion.vmult(UP);
       const lean = Math.hypot(up.x, up.z);
@@ -1189,7 +1591,7 @@ export class Game {
         body.sleepState !== CANNON.Body.SLEEPING &&
         (body.angularVelocity.lengthSquared() > 0.36 || body.velocity.lengthSquared() > 0.09);
       const leaning = up.y > 0.3;
-      if (moving || leaning) pushers.push({ tile, lx: up.x / lean, lz: up.z / lean });
+      if (moving || leaning) pushers.push({ tile, lean, lx: up.x / lean, lz: up.z / lean, reach: REACH });
     }
     // A rolling marble knocks over the tiles it runs into.
     for (const marble of this.worldBuild?.marbles || []) {
@@ -1197,11 +1599,9 @@ export class Game {
       const v = marble.body.velocity;
       const speed = Math.hypot(v.x, v.z);
       if (speed < 0.5) continue;
-      pushers.push({ tile: marble, lx: v.x / speed, lz: v.z / speed, reach2: (marble.radius + 0.3) ** 2 });
+      pushers.push({ tile: marble, lean: 1, lx: v.x / speed, lz: v.z / speed, reach: marble.radius + 0.3, marble: true });
     }
     if (!pushers.length || !upright.length) return;
-    const reach = TILE.spacing * 1.18;
-    const reach2 = reach * reach;
     for (const tile of upright) {
       const p = tile.body.position;
       for (const push of pushers) {
@@ -1209,16 +1609,30 @@ export class Game {
         const dx = p.x - q.x;
         const dz = p.z - q.z;
         const d2 = dx * dx + dz * dz;
-        if (d2 > (push.reach2 ?? reach2) || Math.abs(p.y - q.y) > TILE.h) continue;
+        if (d2 > push.reach * push.reach) continue;
+        const climb = p.y - (push.tile.startPos?.y ?? q.y);
+        if (climb > MAX_CLIMB || climb < -MAX_DROP) continue;
         // Only a tile leaning towards this one can push it.
         const d = Math.sqrt(d2) || 1;
         if ((push.lx * dx + push.lz * dz) / d < 0.2) continue;
+        // Wait until the falling tile has swung most of the way to touching,
+        // so tiles are seen being knocked rather than falling on their own.
+        if (push.lean < Math.min(0.42, ((d - TILE.t) / TILE.h) * 0.75)) continue;
+        // Fall away from whatever did the pushing. At a corner or a fork the
+        // way the wave arrives matters more than where the pusher is leaning.
         const f = tile.forward || new THREE.Vector3(0, 0, 1);
-        const sign = f.x * push.lx + f.z * push.lz >= 0 ? 1 : -1;
+        const along = push.marble
+          ? f.x * push.lx + f.z * push.lz
+          : f.x * (dx / d + push.lx * 0.4) + f.z * (dz / d + push.lz * 0.4);
+        const sign = along >= 0 ? 1 : -1;
         if (tile.nudges) this.forceTip(tile, sign);
-        else this.impulse(tile, false, sign, 1.6);
+        else {
+          this.impulse(tile, false, sign, 2.2);
+          clackSound(this.waveCount++);
+        }
         tile.nudges = (tile.nudges || 0) + 1;
         tile.nudgedAt = this.world.time;
+        if (push.tile.live) this.markLive(tile);
         break;
       }
     }
@@ -1257,34 +1671,52 @@ export class Game {
     }
   }
 
+  /** One fixed physics step plus every rule that depends on it. */
+  stepOnce() {
+    this.world.step(STEP);
+    this.nudgeFromFallen();
+    this.spreadLive();
+    this.updateButton();
+    this.updateOrbs();
+    this.updateVerdict();
+  }
+
   tick() {
-    const dt = Math.min(this.clock.getDelta(), 1 / 30);
+    const dt = Math.min(this.clock.getDelta(), 1 / 15);
     if (this.paused) {
       this.renderer.render(this.scene, this.camera);
       return;
     }
-    this.world.step(1 / 60, dt, 4);
+    const speed = this.fastForward ? 3 : 1;
+    this.accumulator = Math.min(this.accumulator + dt * speed, STEP * 4 * speed);
+    while (this.accumulator >= STEP) {
+      this.stepOnce();
+      this.accumulator -= STEP;
+    }
+    // Draw between the last two physics steps so motion stays smooth on any
+    // refresh rate.
+    this.alpha = this.accumulator / STEP;
     this.updateKeyboardOrbit(dt);
     this.controls.update();
-    this.worldBuild?.update(this.clock.elapsedTime);
-    this.nudgeFromFallen();
-    this.updateButton();
-    this.updateOrbs();
+    if (this.worldBuild) {
+      this.worldBuild.alpha = this.alpha;
+      this.worldBuild.update(this.clock.elapsedTime);
+    }
     this.celebration.update(dt);
     const now = performance.now();
-    for (const stroke of this.strokes) {
-      this.syncTiles(stroke.tiles, now);
-      this.updateStartPrompt(stroke);
-    }
-    if (this.current) this.syncTiles(this.current.tiles, now);
-    if (this.fixtures.length) this.syncTiles(this.fixtures, now);
+    this.syncTiles(this.allTiles(), now);
+    this.updateStartPrompt();
+    const pulse = 1 + Math.sin(now / 180) * 0.08;
+    this.snapRing.scale.setScalar(pulse);
+    this.stopRing.scale.setScalar(pulse);
     this.renderer.render(this.scene, this.camera);
   }
 
   syncTiles(tiles, now) {
     for (const tile of tiles) {
-      tile.mesh.position.copy(tile.body.position);
-      tile.mesh.quaternion.copy(tile.body.quaternion);
+      const { body, mesh } = tile;
+      mesh.position.copy(body.previousPosition).lerp(body.position, this.alpha);
+      mesh.quaternion.copy(body.previousQuaternion).slerp(blendTarget.copy(body.quaternion), this.alpha);
       const k = Math.min(1, (now - tile.born) / 110);
       const s = 1 - Math.pow(1 - k, 3);
       tile.mesh.scale.setScalar(0.2 + 0.8 * s);

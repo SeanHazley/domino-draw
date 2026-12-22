@@ -147,7 +147,7 @@ for (const level of worlds) {
 }
 
 const desert = WORLD_LEVELS.desert;
-assert(desert.layout.fixtures.length >= 10, "Mesa Crossing should ship bridge fixtures plus an arch line.");
+assert(desert.layout.fixtures.length >= 9, "Mesa Crossing should ship a starter line plus an arch line.");
 assert(
   desert.layout.fixtures.some((tile) => Math.abs(tile.x - 6.1) < 0.2 && Math.abs(tile.z - 3.4) < 1.2),
   "Mesa Crossing must place onyx tiles under the ruin arch.",
@@ -182,10 +182,30 @@ for (const level of extras) {
   }
   if (level.layout.tracks?.length) {
     assert(level.layout.switches?.length, `${level.id} needs a release switch for its marble track.`);
+    for (const zone of level.layout.switches) {
+      assert(zone.track == null || level.layout.tracks[zone.track], `${level.id} has a switch wired to a missing tower.`);
+    }
+  }
+  if (level.ordered) {
+    assert(level.layout.buttons?.length > 1, `${level.id} needs several buttons to have an order.`);
+    const wrong = evaluatePuzzle(level.id, { ...winSnapshot(level), orderBroken: true });
+    assert(wrong.reason === "wrong-order", `${level.id} must fail when the pads go down out of order.`);
+  }
+  if (level.syncWindow) {
+    assert(level.layout.buttons?.length > 1, `${level.id} needs several buttons to be in sync.`);
+    const late = evaluatePuzzle(level.id, { ...winSnapshot(level), syncBroken: true });
+    assert(late.reason === "out-of-sync", `${level.id} must fail when the pads go down too far apart.`);
   }
 }
+for (const [flag, name] of [["ordered", "in-order"], ["syncWindow", "in-sync"], ["keyOrbs", "key-orb"], ["maxStrokes", "one-stroke"]]) {
+  assert(allLevels().some((level) => level[flag]), `The game should ship at least one ${name} puzzle.`);
+}
+for (const level of allLevels()) {
+  assert(level.layout.fixtures[level.layout.starter ?? 0], `${level.id} must have a starter tile.`);
+}
 for (const areaId of Object.keys(EXTRA_LEVELS)) {
-  assert(levelsForArea(areaId)[0] === WORLD_LEVELS[areaId], `${areaId} should open with its original puzzle.`);
+  const opener = areaId === FIRST_AREA_ID ? GARDEN_SUBLEVELS[0] : WORLD_LEVELS[areaId];
+  assert(levelsForArea(areaId)[0] === opener, `${areaId} should open with its original puzzle.`);
 }
 
 console.log("GARDEN_SUBLEVELS");
@@ -193,5 +213,5 @@ for (const puzzle of catalog) {
   console.log(`${puzzle.id}\t${puzzle.maxDraw}\t${puzzle.gimmick}\t${puzzle.name}\t${puzzle.objective}`);
 }
 console.log(
-  `OK 4 garden sublevels, ${gimmicks.size} gimmicks, ${worlds.length} world puzzles, ${extras.length} extra puzzles, ${ORB_COUNT} orbs each, score ${PUZZLE_BONUS}+${ORB_COUNT * ORB_POINTS}, button-press evaluated.`,
+  `OK ${allLevels().length} levels: ${catalog.length} garden, ${worlds.length} world and ${extras.length} extra puzzles, ${ORB_COUNT} orbs each, score ${PUZZLE_BONUS}+${ORB_COUNT * ORB_POINTS}, button-press evaluated.`,
 );

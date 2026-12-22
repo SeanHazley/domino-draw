@@ -55,7 +55,7 @@
           </div>
         </header>
         <div class="menu-copy">
-          <p>Each world is a button puzzle. You get a limited stack of tiles, plus stone lines already on the map. Tip a falling tile onto the button. Orbs are bonus score when a falling tile hits them.</p>
+          <p>Every level has one gold starter tile. Draw with a limited stack of tiles so the wave it starts runs all the way to the button. Route it through the orbs for bonus score.</p>
           <span>Area select</span>
         </div>
         <div id="level-select" class="level-select" role="radiogroup" aria-label="Choose an area"></div>
@@ -67,7 +67,7 @@
           <div id="sublevel-select" class="sublevel-select" role="radiogroup" aria-label="Area puzzles"></div>
         </div>
         <footer class="menu-footer">
-          <div class="menu-tip"><kbd>Pen</kbd> draw &nbsp; <kbd>Click</kbd> topple &nbsp; <kbd>Button</kbd> wins &nbsp; <kbd>Orbs</kbd> bonus</div>
+          <div class="menu-tip"><kbd>Pen</kbd> draw &nbsp; <kbd>Space</kbd> tip &nbsp; <kbd>Button</kbd> wins &nbsp; <kbd>Orbs</kbd> bonus</div>
           <button type="button" id="btn-play-level" class="play-level">Play Terrace Garden</button>
         </footer>
       </div>
@@ -107,7 +107,7 @@
       <section id="puzzle-brief" hidden>
         <div class="section-label">Puzzle</div>
         <p class="hint" id="puzzle-objective"></p>
-        <p class="hint orb-hint">Orbs only count when a falling tile hits them. They are bonus score.</p>
+        <p class="hint orb-hint">Only the wave from the gold starter counts, for buttons and for bonus orbs.</p>
       </section>
 
       <section>
@@ -130,14 +130,14 @@
             Pen
           </button>
         </div>
-        <p class="hint" id="mode-hint">Click a tile to tip it. Drag to orbit, right-drag pans, scroll zooms.</p>
+        <p class="hint" id="mode-hint"></p>
       </section>
 
       <section>
         <div class="section-label">Tiles</div>
         <div class="swatches" id="color-swatches"></div>
         <div class="actions">
-          <button type="button" id="btn-tip" class="primary">Tip first</button>
+          <button type="button" id="btn-tip" class="primary">Tip starter</button>
           <button type="button" id="btn-undo">Undo</button>
           <button type="button" id="btn-clear">Clear</button>
         </div>
@@ -189,9 +189,10 @@
     <div id="toast" hidden></div>
     <div id="keys">
       <span><kbd>Tab</kbd> tool</span>
+      <span><kbd>Shift</kbd> straight line</span>
       <span><kbd>WASD</kbd> look</span>
       <span><kbd>F</kbd> frame</span>
-      <span><kbd>Space</kbd> tip</span>
+      <span><kbd>Space</kbd> tip, hold to speed up</span>
       <span><kbd>Z</kbd> undo</span>
       <span><kbd>R</kbd> reset run</span>
       <span><kbd>Shift R</kbd> restart</span>

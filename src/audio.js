@@ -69,3 +69,15 @@ export function switchSound() {
   blip(520, 0.08, "triangle", 0.05);
   blip(780, 0.14, "triangle", 0.04);
 }
+
+/** One tile clacking into the next; pitch climbs a little as the wave runs. */
+export function clackSound(step = 0) {
+  const lift = Math.min(step, 40) * 9;
+  blip(880 + lift + Math.random() * 60, 0.035, "triangle", 0.05);
+  blip(2100 + lift * 2 + Math.random() * 160, 0.018, "sine", 0.018);
+}
+
+/** A dull buzz: the button felt a tile that is not part of the wave. */
+export function deadSound() {
+  blip(150, 0.16, "square", 0.03);
+}

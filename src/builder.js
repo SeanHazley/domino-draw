@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import * as CANNON from "cannon-es";
+import { TILE_GROUP } from "./domino.js";
 
 export class WorldBuilder {
   constructor({ scene, world, groundMat, ballMat }) {
@@ -24,6 +25,8 @@ export class WorldBuilder {
     this.terrainSpec = null;
     this.marbles = [];
     this.switches = [];
+    // Fraction of a physics step to blend when drawing (set by the game).
+    this.alpha = 1;
     this.group = new THREE.Group();
     scene.add(this.group);
   }
@@ -46,6 +49,21 @@ export class WorldBuilder {
   geo(g) {
     this.geometries.push(g);
     return g;
+  }
+
+  /**
+   * True if a tile standing at (x, y, z) would touch this obstacle. Boxes use
+   * their real footprint, and anything overhead (an arch beam) is ignored.
+   */
+  inObstacle(ob, x, y, z, margin = 0) {
+    const dx = x - ob.object.position.x;
+    const dz = z - ob.object.position.z;
+    if (!ob.rect) return dx * dx + dz * dz < (ob.radius + margin) ** 2;
+    const { hw, hd, yaw, bottom } = ob.rect;
+    if (bottom > y + 1.1) return false;
+    const lx = dx * Math.cos(yaw) - dz * Math.sin(yaw);
+    const lz = dx * Math.sin(yaw) + dz * Math.cos(yaw);
+    return Math.abs(lx) < hw + 0.22 + margin && Math.abs(lz) < hd + 0.22 + margin;
   }
 
   addMesh(mesh, { drawable = false, obstacle = false, radius = 0.6, cast = true, receive = true } = {}) {
@@ -119,7 +137,9 @@ export class WorldBuilder {
     }
     geo.computeVertexNormals();
     const mesh = new THREE.Mesh(geo, this.mat(color, 0.92));
+    mesh.userData.terrain = true;
     this.addMesh(mesh, { drawable: true, cast: false });
+    this.terrain = { size, seg, pos };
 
     // The physics heightfield uses the same grid as the visible mesh, so
     // tiles stand on the ground you can see rather than on hidden bumps.
@@ -140,6 +160,34 @@ export class WorldBuilder {
     this.world.addBody(body);
     this.extras.push(body);
     return mesh;
+  }
+
+  /**
+   * Ground height and normal straight from the terrain grid. Much cheaper than
+   * ray-testing its 18,000 triangles, and drawing asks for it constantly.
+   */
+  terrainAt(x, z) {
+    if (!this.terrain) return null;
+    const { size, seg, pos } = this.terrain;
+    const cell = size / seg;
+    const gx = (x + size / 2) / cell;
+    const gz = (z + size / 2) / cell;
+    const ix = Math.floor(gx);
+    const iz = Math.floor(gz);
+    if (ix < 0 || iz < 0 || ix >= seg || iz >= seg) return null;
+    const u = gx - ix;
+    const v = gz - iz;
+    const h = (i, j) => pos.getY(j * (seg + 1) + i);
+    const a = h(ix, iz);
+    const b = h(ix, iz + 1);
+    const c = h(ix + 1, iz + 1);
+    const d = h(ix + 1, iz);
+    // Same diagonal as PlaneGeometry, so this matches the visible surface.
+    const near = u + v <= 1;
+    const y = near ? a + u * (d - a) + v * (b - a) : c + (1 - u) * (b - c) + (1 - v) * (d - c);
+    const sx = (near ? d - a : c - b) / cell;
+    const sz = (near ? b - a : c - d) / cell;
+    return { point: new THREE.Vector3(x, y, z), normal: new THREE.Vector3(-sx, 1, -sz).normalize() };
   }
 
   addPlatform({ x, z, top, w, d, h = 0.55, color = 0xc4b49a, edge = true }) {
@@ -215,6 +263,9 @@ export class WorldBuilder {
     if (opts.rotY) mesh.rotation.y = opts.rotY;
     this.addMesh(mesh, { obstacle: opts.obstacle !== false, radius: opts.radius ?? Math.max(w, d) * 0.55, drawable: false });
     mesh.updateMatrixWorld();
+    if (opts.obstacle !== false) {
+      this.obstacles[this.obstacles.length - 1].rect = { hw: w / 2, hd: d / 2, yaw: opts.rotY || 0, bottom: y - h / 2 };
+    }
     if (opts.physics !== false) this.staticBox(w, h, d, x, y, z, mesh.quaternion);
     return mesh;
   }
@@ -306,7 +357,8 @@ export class WorldBuilder {
     const roofMesh = new THREE.Mesh(this.geo(new THREE.ConeGeometry(2.05, 1.1, 4)), this.mat(roof, 0.72));
     roofMesh.position.set(x, y + 2.25, z);
     roofMesh.rotation.y = yaw + Math.PI / 4;
-    this.addMesh(roofMesh, { obstacle: true, radius: 1.6 });
+    // Radius 0: the pen cannot pass through it, but it is overhead for tiles.
+    this.addMesh(roofMesh, { obstacle: true, radius: 0 });
   }
 
   addFountain(x, z, y) {
@@ -625,6 +677,11 @@ export class WorldBuilder {
       if (obj.isMesh) obj.castShadow = true;
     });
     this.group.add(gate);
+    this.obstacles.push({
+      object: { position: new THREE.Vector3(x, y, z) },
+      radius: width / 2,
+      rect: { hw: width / 2, hd: 0.08, yaw, bottom: y },
+    });
     gate.position.copy(gateBody.position);
     gate.quaternion.copy(gateBody.quaternion);
     this.updaters.push(() => {
@@ -841,7 +898,7 @@ export class WorldBuilder {
    * accident) until it is released: struck by a falling tile, or by a
    * release switch. `latch` meshes (a chock or gate) disappear on release.
    */
-  addMarble(position, { radius = 0.16, material = null, latch = [], track = false } = {}) {
+  addMarble(position, { radius = 0.16, material = null, latch = [], track = null } = {}) {
     const mat = material || this.mat(0xf08a24, 0.32, { metalness: 0.1, flat: false });
     const mesh = new THREE.Mesh(this.geo(new THREE.SphereGeometry(radius, 28, 20)), mat);
     mesh.position.copy(position);
@@ -857,22 +914,32 @@ export class WorldBuilder {
     });
     body.addShape(new CANNON.Sphere(radius));
     body.position.set(position.x, position.y, position.z);
+    body.previousPosition.copy(body.position);
     this.world.addBody(body);
     this.extras.push(body);
-    const record = { body, mesh, radius, latch, track, held: true, start: body.position.clone() };
+    const record = { body, mesh, radius, latch, track, held: true, live: false, start: body.position.clone() };
+    body.owner = record;
     this.marbles.push(record);
     if (!this.marbleBody) this.marbleBody = body;
     this.updaters.push(() => {
-      mesh.position.copy(body.position);
+      if (record.clearAt && this.world.time > record.clearAt) {
+        record.clearAt = 0;
+        body.collisionFilterMask = -1;
+      }
+      mesh.position.copy(body.previousPosition).lerp(body.position, this.alpha);
       mesh.quaternion.copy(body.quaternion);
     });
     this.gadgets.push({
       reset: () => {
         record.held = true;
+        record.live = false;
+        record.clearAt = 0;
+        body.collisionFilterMask = -1;
         body.type = CANNON.Body.KINEMATIC;
         body.velocity.setZero();
         body.angularVelocity.setZero();
         body.position.copy(record.start);
+        body.previousPosition.copy(record.start);
         body.quaternion.set(0, 0, 0, 1);
         for (const m of latch) m.visible = true;
       },
@@ -880,14 +947,21 @@ export class WorldBuilder {
     return record;
   }
 
-  releaseMarble(record, push = null) {
+  releaseMarble(record, push = null, live = true) {
     if (!record?.held) return false;
     record.held = false;
+    record.live = live;
     const body = record.body;
     body.type = CANNON.Body.DYNAMIC;
     body.velocity.setZero();
     body.angularVelocity.setZero();
-    if (push) body.velocity.set(push.x, push.y, push.z);
+    if (push) {
+      body.velocity.set(push.x, push.y, push.z);
+      // Let it roll out from under the tile that struck it; otherwise that
+      // tile lands on top and pins it in place.
+      body.collisionFilterMask = ~TILE_GROUP;
+      record.clearAt = this.world.time + 0.7;
+    }
     body.wakeUp();
     for (const m of record.latch) m.visible = false;
     return true;
@@ -900,7 +974,8 @@ export class WorldBuilder {
    * fires, then rolls out of the bottom along the track's axis.
    *   spec: { x, z, y (ground), yaw, levels = 4, length = 2.6, drop = 0.34, gap = 0.44 }
    */
-  addMarbleTrack({ x, z, y, yaw = 0, levels = 4, length = 2.4, drop = 0.44, gap = 0.42 }) {
+  addMarbleTrack(spec, trackIndex = 0) {
+    const { x, z, y, yaw = 0, levels = 4, length = 2.4, drop = 0.44, gap = 0.42 } = spec;
     const ballR = 0.16;
     const railR = 0.02;
     const railOffset = 0.11;
@@ -978,7 +1053,7 @@ export class WorldBuilder {
         gate.position.copy(at(startAlong + dir * 0.44, ballAt.y));
         gate.rotation.y = yaw + Math.PI / 2;
         this.addMesh(gate, { cast: false });
-        this.addMarble(ballAt, { radius: ballR, latch: [gate], track: true });
+        this.addMarble(ballAt, { radius: ballR, latch: [gate], track: trackIndex });
       }
     }
 
@@ -1008,7 +1083,11 @@ export class WorldBuilder {
       }
     }
     // Keep drawing clear of the whole tower.
-    this.obstacles.push({ object: { position: centre.clone() }, radius: length / 2 + overhang + 0.25, position: centre.clone() });
+    this.obstacles.push({
+      object: { position: centre.clone() },
+      radius: length / 2 + overhang + 0.25,
+      rect: { hw: 0.42, hd: length / 2 + overhang + 0.3, yaw, bottom: y },
+    });
     return { exit: lastEnd.clone().addScaledVector(axis, exitDir * 0.3), exitDir: axis.clone().multiplyScalar(exitDir) };
   }
 
@@ -1036,7 +1115,8 @@ export class WorldBuilder {
     body.position.set(zone.x, y + 0.08, zone.z);
     this.world.addBody(body);
     this.extras.push(body);
-    const record = { x: zone.x, y, z: zone.z, radius, pad, ring, padMat, triggered: false };
+    // A switch frees every tower's marble unless it names one with `track`.
+    const record = { x: zone.x, y, z: zone.z, radius, pad, ring, padMat, track: zone.track ?? null, triggered: false };
     this.switches.push(record);
     this.updaters.push((time) => {
       if (!record.triggered) ring.rotation.z = time * 1.6;
@@ -1044,6 +1124,7 @@ export class WorldBuilder {
     this.gadgets.push({
       reset: () => {
         record.triggered = false;
+        record.warned = false;
         pad.position.y = y + 0.085;
         padMat.emissiveIntensity = 0.35;
       },
@@ -1057,7 +1138,7 @@ export class WorldBuilder {
     record.pad.position.y = record.y + 0.04;
     record.padMat.emissiveIntensity = 1.3;
     for (const marble of this.marbles) {
-      if (marble.track) this.releaseMarble(marble);
+      if (marble.track !== null && (record.track === null || record.track === marble.track)) this.releaseMarble(marble);
     }
     return true;
   }
@@ -1135,9 +1216,24 @@ export class WorldBuilder {
     if (!puzzle?.layout) return;
     const layout = puzzle.layout;
     const buttons = Array.isArray(layout.buttons) ? layout.buttons : layout.button ? [layout.button] : [];
-    for (const button of buttons) this.addGoalButton(button);
+    this.orderBroken = false;
+    this.syncBroken = false;
+    this.syncStart = null;
+    this.gadgets.push({
+      reset: () => {
+        this.orderBroken = false;
+        this.syncBroken = false;
+        this.syncStart = null;
+      },
+    });
+    buttons.forEach((button, index) => {
+      const record = this.addGoalButton(button);
+      if (puzzle.ordered) this.addPadLabel(record, String(index + 1));
+      else if (puzzle.syncWindow) this.addPadLabel(record, "sync");
+      else if (puzzle.keyOrbs) this.addPadLabel(record, "3 orbs");
+    });
     for (const trap of layout.traps || []) this.addTrapPad(trap);
-    for (const track of layout.tracks || []) this.addMarbleTrack(track);
+    (layout.tracks || []).forEach((track, index) => this.addMarbleTrack(track, index));
     for (const zone of layout.switches || []) this.addReleaseSwitch(zone);
     if (layout.forbidden) this.addMarkerRing(layout.forbidden, 0xc45a3a);
     if (layout.start) this.addMarkerDisc(layout.start, 0xe8c56b);
@@ -1193,11 +1289,12 @@ export class WorldBuilder {
       body,
       pressed: false,
       contact: false,
+      warned: false,
     };
     this.goalButtons.push(record);
     if (!this.goalButton) this.goalButton = record;
     body.addEventListener("collide", (event) => {
-      if (event.body?.mass > 0) record.contact = true;
+      if (event.body?.owner?.live) record.contact = true;
     });
     this.updaters.push((time) => {
       if (record.pressed) return;
@@ -1208,6 +1305,35 @@ export class WorldBuilder {
       reset: () => this.resetGoalButton(record),
     });
     return record;
+  }
+
+  /** A small floating tag over a pad that has a rule of its own. */
+  addPadLabel(record, text) {
+    const canvas = document.createElement("canvas");
+    canvas.width = 192;
+    canvas.height = 96;
+    const g = canvas.getContext("2d");
+    g.font = "800 58px Figtree, system-ui, sans-serif";
+    const w = Math.min(184, Math.max(84, g.measureText(text).width + 40));
+    g.fillStyle = "rgba(22, 17, 13, 0.9)";
+    g.beginPath();
+    g.roundRect(96 - w / 2, 8, w, 80, 26);
+    g.fill();
+    g.fillStyle = "#ffd76a";
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    g.fillText(text, 96, 51, 168);
+    const map = new THREE.CanvasTexture(canvas);
+    map.colorSpace = THREE.SRGBColorSpace;
+    const material = new THREE.SpriteMaterial({ map, transparent: true, depthTest: false, depthWrite: false });
+    this.materials.push(material);
+    const sprite = new THREE.Sprite(material);
+    sprite.scale.set(1.1, 0.55, 1);
+    sprite.position.set(record.x, record.y + 0.95, record.z);
+    sprite.renderOrder = 18;
+    sprite.userData.skipRay = true;
+    this.group.add(sprite);
+    record.label = sprite;
   }
 
   /** A red pad: a falling tile (or the marble) landing on it fails the run. */
@@ -1269,6 +1395,7 @@ export class WorldBuilder {
     btn.pad.position.y = btn.y + 0.045;
     btn.gem.position.y = btn.y + 0.1;
     btn.padMat.emissiveIntensity = 1.15;
+    if (btn.label) btn.label.visible = false;
     return true;
   }
 
@@ -1276,9 +1403,11 @@ export class WorldBuilder {
     if (!btn) return;
     btn.pressed = false;
     btn.contact = false;
+    btn.warned = false;
     btn.pad.position.y = btn.y + 0.09;
     btn.gem.position.y = btn.y + 0.16;
     btn.padMat.emissiveIntensity = 0.35;
+    if (btn.label) btn.label.visible = true;
   }
 
   addMarkerDisc(zone, color) {

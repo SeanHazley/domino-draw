@@ -33,8 +33,8 @@ const statBest = document.getElementById("stat-best");
 const orbPips = [...document.querySelectorAll("#orb-pips .orb-pip")];
 
 const HINTS = {
-  camera: "Click a tile to tip it. Drag to orbit, right-drag pans, scroll zooms.",
-  pen: "Left-drag draws. Right-drag orbits. Scroll zooms. WASD still turns the view.",
+  camera: "Space tips the gold starter. Click any tile to push it. Drag to orbit, right-drag pans, scroll zooms.",
+  pen: "Drag from a tile to continue or fork its line. Pull back to erase. Hold Shift for a straight line. Right-drag orbits.",
 };
 
 function showToast(text) {
@@ -43,15 +43,17 @@ function showToast(text) {
   clearTimeout(showToast._t);
   showToast._t = setTimeout(() => {
     toast.hidden = true;
-  }, 1600);
+  }, 1600 + Math.max(0, text.length - 40) * 28);
 }
 
 const PUZZLE_TOAST = {
   "button-complete": "Button slammed. Puzzle complete.",
-  "button-miss": "Missed the button. Press R to stand everything back up and try again.",
+  "button-miss": "The wave stopped at the red ring. Press R to stand everything back up.",
   "over-budget": "That run used more tiles than the level allows.",
   "forbidden-touched": "A tile sat in the fountain ring.",
   "trap-touched": "A tile landed on a red trap pad. Press R to reset the run.",
+  "wrong-order": "Wrong order. The pads must go down 1, 2, 3. Press R to reset the run.",
+  "out-of-sync": "Too far apart. Both pads must go down almost together. Press R to reset.",
   "too-many-lines": "Too many lines for this puzzle. Undo and draw it in fewer strokes.",
 };
 
@@ -122,7 +124,11 @@ const game = new Game(canvas, (stats) => {
     puzzleBrief.hidden = true;
     puzzleTag.textContent = "Draw a path. Tip a falling tile onto the button.";
   }
-  if (stats.toastStock) showToast("Out of tiles — tip what you have onto the button.");
+  if (stats.toastStock) showToast("Out of tiles. Pull a line back to free some up, or press Space to tip.");
+  if (stats.toastGap === "gap") showToast("That line has a gap where something was in the way. The wave will stop there.");
+  if (stats.toastGap === "ledge") showToast("The wave can't jump that ledge. Use a ramp.");
+  if (stats.locked) showToast("Locked. The wave still has to hit every orb.");
+  if (stats.deadWave) showToast("Only the wave from the gold starter tile counts.");
   if (stats.toastLines) {
     showToast(stats.toastLines === 1 ? "This puzzle is one stroke only. Undo to redraw it." : `Only ${stats.toastLines} lines allowed here. Undo to redraw.`);
   }
@@ -400,9 +406,11 @@ function setMode(mode) {
 cameraBtn.addEventListener("click", () => setMode("camera"));
 penBtn.addEventListener("click", () => setMode("pen"));
 
-document.getElementById("btn-tip").addEventListener("click", () => {
-  if (!game.tipFirst()) showToast("Draw a line first.");
-});
+function tipStarter() {
+  if (game.tipFirst() === "spent") showToast("The starter is already down. Press R to stand everything back up.");
+}
+
+document.getElementById("btn-tip").addEventListener("click", tipStarter);
 document.getElementById("btn-undo").addEventListener("click", () => game.undo());
 document.getElementById("btn-clear").addEventListener("click", () => {
   hideComplete();
@@ -454,9 +462,11 @@ window.addEventListener("keydown", (e) => {
     if (e.shiftKey) restartLevel();
     else resetRun();
   }
-  if (e.key === " " && !e.repeat) {
+  if (e.key === " ") {
     e.preventDefault();
-    if (!game.tipFirst()) showToast("Draw a line first.");
+    // Tap to tip; keep holding to hurry a long run along.
+    if (e.repeat) game.fastForward = true;
+    else tipStarter();
   }
   if ((e.key === "z" || e.key === "Z") && (e.ctrlKey || e.metaKey)) {
     e.preventDefault();
@@ -466,5 +476,11 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
-window.addEventListener("keyup", (e) => game.setOrbitKey(e.key, false));
-window.addEventListener("blur", () => game.clearOrbitKeys());
+window.addEventListener("keyup", (e) => {
+  game.setOrbitKey(e.key, false);
+  if (e.key === " ") game.fastForward = false;
+});
+window.addEventListener("blur", () => {
+  game.clearOrbitKeys();
+  game.fastForward = false;
+});

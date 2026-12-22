@@ -42,6 +42,8 @@ export const ENVIRONMENTS = [
       b.addWater({ x: -11.5, z: 13.2, y: 0.18, size: 7.4, color: 0x2e8f96 });
       b.addFountain(-5.1, 2.6, 1.4);
       b.addRailRun({ x: 0.3, z: -2.3, y: 1.42, length: 5.1, drop: 0.88, yaw: 0 });
+      // Plank from the top terrace onto the rail's launch pad
+      b.addPlatform({ x: 0.3, z: -3.95, top: 2.46, w: 1.45, d: 1.1, h: 0.1, color: 0xa98458, edge: false });
       for (const t of [
         [8.8, 6.2, 1.1],
         [7.6, 14.0, 1.0],
@@ -101,8 +103,8 @@ export const ENVIRONMENTS = [
         { x: 1.2, z: -7.4, top: 0.55, w: 16, d: 10.5, h: 0.5, color: 0xe0b67a },
       ];
       for (const p of platforms) b.addPlatform(p);
-      // Stone bridge between mesas
-      b.addPlatform({ x: 0.1, z: 3.8, top: 2.52, w: 7.2, d: 1.8, h: 0.28, color: 0xb86b3c, edge: false });
+      // Stone bridge sloping from the high mesa down to the ruin mesa
+      b.addRamp({ x: -1.35, z: 3.8, y0: 2.57, y1: 1.72, length: 3.2, width: 1.9, yaw: Math.PI / 2, color: 0xb86b3c });
       b.addRamp({ x: 6.2, z: -5.4, y0: 0.55, y1: 1.7, length: 4.6, width: 2.3, yaw: 0, color: 0xc48a55 });
       b.addRamp({ x: -6.5, z: -5.8, y0: 0.55, y1: 2.55, length: 5.8, width: 2.2, yaw: 0, color: 0xc47a48 });
       const y = surfaceFrom(heightFn, platforms);

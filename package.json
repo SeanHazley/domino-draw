@@ -10,6 +10,8 @@
     "preview": "vite preview",
     "test:standalone": "node scripts/verify-standalone.mjs",
     "test:puzzles": "node scripts/test-puzzles.mjs",
+    "test:levels": "node scripts/verify-levels.mjs",
+    "test:drawing": "node scripts/verify-drawing.mjs",
     "test:orbs": "node scripts/verify-orbs.mjs",
     "test:launch": "node scripts/verify-launch.mjs"
   },

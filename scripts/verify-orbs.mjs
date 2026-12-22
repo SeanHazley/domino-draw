@@ -1,8 +1,12 @@
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { resolve } from "node:path";
+import { levelsForArea, puzzleById } from "../src/puzzles.js";
 
-const outDir = process.argv[2] || "C:/Users/seanh/AppData/Local/Temp/domino-orb-verify";
+const stockOf = (id) => puzzleById(id).maxDraw;
+
+const outDir = process.argv[2] || resolve(tmpdir(), "domino-draw-orbs");
 mkdirSync(outDir, { recursive: true });
 const url = process.argv[3] || "http://127.0.0.1:5173/";
 
@@ -36,7 +40,7 @@ const menu = await page.evaluate(() => ({
   stock: Boolean(document.getElementById("hud-stock")),
   complete: Boolean(document.getElementById("complete-banner")),
 }));
-assert(menu.sublevels.length === 4, `expected 4 sublevels, got ${menu.sublevels.length}`);
+assert(menu.sublevels.length === levelsForArea("garden").length, `sublevels ${menu.sublevels.length}`);
 assert(menu.hud, "orb HUD missing");
 assert(menu.stock, "stock HUD missing");
 assert(menu.complete, "complete banner missing");
@@ -72,8 +76,8 @@ const play = await page.evaluate(() => {
 });
 assert(play.envId === "garden", `env ${play.envId}`);
 assert(play.puzzleId === "garden-cascade", `puzzle ${play.puzzleId}`);
-assert(play.maxDraw === 14, `cascade stock ${play.maxDraw}`);
-assert(play.remaining === 14, `remaining ${play.remaining}`);
+assert(play.maxDraw === stockOf("garden-cascade"), `cascade stock ${play.maxDraw}`);
+assert(play.remaining === stockOf("garden-cascade"), `remaining ${play.remaining}`);
 assert(play.fixtures >= 4, `fixtures ${play.fixtures}`);
 assert(play.fixtureFlag, "map tiles must be marked fixture");
 assert(play.button, "goal button missing");
@@ -82,7 +86,7 @@ assert(play.orbCount === 3, `orbs in world ${play.orbCount}`);
 assert(play.pips === 3, `pips ${play.pips}`);
 assert(play.got === 0, `pips already filled ${play.got}`);
 assert(play.score === 0, `score ${play.score}`);
-assert(play.hudStock.includes("14"), `stock HUD ${play.hudStock}`);
+assert(play.hudStock.includes(String(stockOf("garden-cascade"))), `stock HUD ${play.hudStock}`);
 assert(play.zoom === true, "zoom should stay on in camera mode");
 assert(play.celebration, "celebration fx missing");
 
@@ -108,26 +112,17 @@ assert(pen.enabled === true, "pen mode must keep orbit controls enabled for zoom
 
 const stockGate = await page.evaluate(() => {
   const game = window.__dominoDraw;
-  const V = game.ghost.position.constructor;
-  const pos = new V(0.3, 1.6, 2.2);
-  const n = new V(0, 1, 0);
-  game.current = { points: [pos.clone()], tiles: [], trail: game.makeTrail(), last: pos.clone() };
-  game.scene.add(game.current.trail);
+  const line = [[-2, 9], [-2, 9.3]];
   const saved = game.maxDraw;
   game.maxDraw = 0;
-  const refusedAtCap = game.tryPlace(pos, n);
+  const refusedAtCap = game.drawLine(line) === null;
+  const drawnAtCap = game.drawnCount();
   game.maxDraw = saved;
-  const placed = game.tryPlace(pos, n);
-  game.endStroke();
-  return {
-    refusedAtCap,
-    placed,
-    drawn: game.drawnCount(),
-    remaining: game.remaining(),
-  };
+  const placed = game.drawLine(line) !== null;
+  return { refusedAtCap, drawnAtCap, placed, drawn: game.drawnCount(), remaining: game.remaining() };
 });
-assert(stockGate.refusedAtCap === false, "zero stock must refuse placement");
-assert(stockGate.placed === true, `should place one tile on remaining stock, placed=${stockGate.placed}`);
+assert(stockGate.refusedAtCap && stockGate.drawnAtCap === 0, "zero stock must refuse a new line");
+assert(stockGate.placed === true, "a line should be placed while stock remains");
 assert(stockGate.drawn === 1, `drawn ${stockGate.drawn}`);
 
 const standingOrb = await page.evaluate(() => {
@@ -158,10 +153,14 @@ const tipped = await page.evaluate(() => {
   tile.mesh.position.copy(tile.body.position);
   tile.mesh.quaternion.copy(tile.body.quaternion);
   const standing = game.isStanding(tile);
+  // A fallen tile only counts once the starter's wave has reached it.
+  const touchedDead = game.orbTouched(orb);
+  tile.live = true;
   const touched = game.orbTouched(orb);
   game.updateOrbs();
   return {
     standing,
+    touchedDead,
     touched,
     collected: game.collectedCount(),
     score: game.currentScore(),
@@ -170,6 +169,7 @@ const tipped = await page.evaluate(() => {
   };
 });
 assert(tipped.standing === false, "flopped tile should not count as standing");
+assert(!tipped.touchedDead, "a tile outside the starter's wave must not collect");
 assert(tipped.touched === true, "falling tile on an orb must collect");
 assert(tipped.collected === 1, `expected 1 orb collected, got ${tipped.collected}`);
 assert(tipped.score === 100, `expected 100 score, got ${tipped.score}`);
@@ -218,7 +218,7 @@ assert(restarted.collected === 0, "restart should reset orbs");
 assert(restarted.orbs === 3, "restart still has 3 orbs");
 assert(restarted.visible === 3, "restarted orbs should be visible");
 assert(restarted.fixtures >= 4, "restart keeps map fixtures");
-assert(restarted.remaining === 14, "restart restores draw stock");
+assert(restarted.remaining === stockOf("garden-cascade"), "restart restores draw stock");
 assert(restarted.pressed === false, "restart lifts the button");
 assert(restarted.solved === false, "restart clears solved");
 
@@ -242,7 +242,7 @@ const desert = await page.evaluate(() => {
 });
 assert(desert.envId === "desert", "desert world");
 assert(desert.puzzleId === "desert-bridge", `desert puzzle ${desert.puzzleId}`);
-assert(desert.maxDraw === 16, `desert stock ${desert.maxDraw}`);
+assert(desert.maxDraw === stockOf("desert-bridge"), `desert stock ${desert.maxDraw}`);
 assert(desert.fixtures >= 4, `desert fixtures ${desert.fixtures}`);
 assert(desert.button, "desert button missing");
 assert(desert.orbs === 3, `desert orbs ${desert.orbs}`);
@@ -266,7 +266,7 @@ const detour = await page.evaluate(() => {
   };
 });
 assert(detour.orbs === 3, `detour orbs ${detour.orbs}`);
-assert(detour.maxDraw === 12, `detour stock ${detour.maxDraw}`);
+assert(detour.maxDraw === stockOf("garden-detour"), `detour stock ${detour.maxDraw}`);
 assert(detour.fixtures >= 3, `detour fixtures ${detour.fixtures}`);
 assert(detour.forbidden, "detour must keep the fountain ring");
 await page.screenshot({ path: resolve(outDir, "garden-detour.png") });

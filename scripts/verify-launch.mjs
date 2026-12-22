@@ -2,6 +2,7 @@ import { chromium } from "playwright";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve } from "node:path";
+import { levelsForArea } from "../src/puzzles.js";
 
 const outDir = process.argv[2] || resolve(tmpdir(), "domino-draw-launch");
 mkdirSync(outDir, { recursive: true });
@@ -95,7 +96,8 @@ try {
       throw new Error(`${name} canvas client size mismatch`);
     }
     if (visit.canvasInfo.fillRatio < 0.2) throw new Error(`${name} canvas mostly empty (${visit.canvasInfo.fillRatio})`);
-    if (visit.sublevels.ids.length !== 4) throw new Error(`${name} expected 4 sublevels, got ${visit.sublevels.ids.length}`);
+    const expected = levelsForArea("garden").length;
+    if (visit.sublevels.ids.length !== expected) throw new Error(`${name} expected ${expected} sublevels, got ${visit.sublevels.ids.length}`);
     if (visit.sublevels.hidden) throw new Error(`${name} garden sublevel list was hidden`);
   }
   record("LAUNCH_OK");

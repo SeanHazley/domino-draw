@@ -9,11 +9,16 @@ export const TILE = {
   spacing: 0.52,
 };
 
+/** Collision group for tiles; everything else stays in cannon's group 1. */
+export const TILE_GROUP = 2;
+
 const PALETTES = {
   ivory: { body: 0xf4ead2, pip: 0x1a130c, line: 0xcbbd98 },
   onyx: { body: 0x22201e, pip: 0xf4ead2, line: 0x4a4540 },
   cherry: { body: 0x9b2b2b, pip: 0xf7ece0, line: 0x6d1818 },
   cobalt: { body: 0x2a4d8f, pip: 0xf4ead2, line: 0x1c3566 },
+  // The one tile per level that starts the wave.
+  starter: { body: 0xe9a820, pip: 0x3a2404, line: 0x9a6a08, glow: 0.22 },
 };
 
 function pipTexture(pips, colors) {
@@ -85,27 +90,35 @@ function sideTexture(colors) {
   return tex;
 }
 
+// Tiles share materials: a long run would otherwise build three canvas
+// textures per tile, which made fast strokes stutter.
+const materialCache = new Map();
+
+function cached(key, make) {
+  if (!materialCache.has(key)) materialCache.set(key, make());
+  return materialCache.get(key);
+}
+
 function makeMaterials(style) {
-  const colors = PALETTES[style] || PALETTES.ivory;
+  const name = PALETTES[style] ? style : "ivory";
+  const colors = PALETTES[name];
+  const glow = colors.glow ? { emissive: colors.body, emissiveIntensity: colors.glow } : {};
+  const face = (pips) =>
+    cached(`${name}:${pips}`, () =>
+      new THREE.MeshStandardMaterial({ map: pipTexture(pips, colors), roughness: 0.38, metalness: 0.04, ...glow }),
+    );
+  const side = cached(`${name}:side`, () =>
+    new THREE.MeshStandardMaterial({
+      map: sideTexture(colors),
+      roughness: 0.42,
+      metalness: 0.04,
+      color: colors.body,
+      ...glow,
+    }),
+  );
   const a = Math.floor(Math.random() * 7);
   const b = Math.floor(Math.random() * 7);
-  const faceA = new THREE.MeshStandardMaterial({
-    map: pipTexture(a, colors),
-    roughness: 0.38,
-    metalness: 0.04,
-  });
-  const faceB = new THREE.MeshStandardMaterial({
-    map: pipTexture(b, colors),
-    roughness: 0.38,
-    metalness: 0.04,
-  });
-  const side = new THREE.MeshStandardMaterial({
-    map: sideTexture(colors),
-    roughness: 0.42,
-    metalness: 0.04,
-    color: colors.body,
-  });
-  return [side, side, side, side, faceA, faceB];
+  return [side, side, side, side, face(a), face(b)];
 }
 
 const geo = new RoundedBoxGeometry(TILE.w, TILE.h, TILE.t, 2, 0.045);
@@ -131,12 +144,18 @@ export function createDomino(world, tileMat, style, position, quaternion) {
     angularDamping: 0.12,
   });
   body.addShape(shape);
+  body.collisionFilterGroup = TILE_GROUP;
   body.position.set(position.x, position.y, position.z);
   body.quaternion.set(quaternion.x, quaternion.y, quaternion.z, quaternion.w);
+  body.previousPosition.copy(body.position);
+  body.previousQuaternion.copy(body.quaternion);
   body.sleep();
   world.addBody(body);
 
-  return { mesh, body, materials, born: performance.now(), style };
+  const tile = { mesh, body, born: performance.now(), style, nudges: 0, live: false };
+  // Lets contact handling get from a physics body back to its tile.
+  body.owner = tile;
+  return tile;
 }
 
 function pickMix() {
@@ -147,10 +166,6 @@ function pickMix() {
 export function disposeDomino(world, scene, tile) {
   world.removeBody(tile.body);
   scene.remove(tile.mesh);
-  for (const mat of tile.materials) {
-    if (mat.map) mat.map.dispose();
-    mat.dispose();
-  }
 }
 
 export const COLOR_OPTIONS = [

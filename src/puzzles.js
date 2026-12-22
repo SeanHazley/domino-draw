@@ -42,88 +42,84 @@ export const GARDEN_SUBLEVELS = [
     id: "garden-cascade",
     areaId: FIRST_AREA_ID,
     name: "Terrace Cascade",
-    tagline: "Ride the ramps, slam the pond button",
+    tagline: "Ride the ramp down to the pond button",
     type: "button-press",
     gimmick: "ramps",
-    objective: "Draw a short line from the lowest stone line to the pond button, then tip it. Bonus: link the upper terraces down the ramps to grab all three orbs (14 tiles).",
-    camera: { pos: [16, 13, 16], target: [0, 1.5, 1] },
-    maxDraw: 14,
+    objective: "Draw from the gold starter's line down the ramp to the button on the lower lawn, then press Space. Bend the line through the orbs for bonus score.",
+    camera: { pos: [13, 11, 17], target: [2.6, 0.9, 6.6] },
+    maxDraw: 22,
     layout: {
-      button: { x: -6.4, y: 0.4, z: 11.8, radius: 0.85 },
-      fixtures: [
-        ...fixtureLine({ x: -2.3, z: -9.5, y: 2.62, yaw: 0, count: 5 }),
-        ...fixtureLine({ x: 3.4, z: -1.4, y: 1.42, yaw: 0, count: 6 }),
-        ...fixtureLine({ x: -5.8, z: 8.6, y: 0.4, yaw: 0, count: 4 }),
-      ],
+      button: { x: 1.2, z: 11.8, radius: 0.85 },
+      fixtures: fixtureLine({ x: 3.5, z: 1.6, y: 0, yaw: 0, count: 4 }),
     },
     orbs: [
-      { id: "orb-1", x: -4.0, y: 3.08, z: -5.4, radius: 0.72 },
-      { id: "orb-2", x: 4.6, y: 1.88, z: 2.4, radius: 0.72 },
-      { id: "orb-3", x: 3.6, y: 0.86, z: 8.2, radius: 0.72 },
+      { id: "orb-1", x: 3.0, z: 5.6, radius: 0.7 },
+      { id: "orb-2", x: 4.0, z: 8.0, radius: 0.7 },
+      { id: "orb-3", x: 3.2, z: 11.0, radius: 0.7 },
     ],
   },
   {
     id: "garden-detour",
     areaId: FIRST_AREA_ID,
     name: "Fountain Detour",
-    tagline: "Around the fountain, onto the lantern pad",
+    tagline: "Slip between the fountain and the rail",
     type: "button-press",
     gimmick: "forbidden",
-    objective: "Use 12 tiles to reach the lantern button. Do not place anything inside the fountain ring.",
-    camera: { pos: [12, 10, 11], target: [0, 1.4, 1.4] },
-    maxDraw: 12,
+    objective: "Carry the wave past the fountain to the button by the south edge. No tiles inside the red fountain ring.",
+    camera: { pos: [-11, 11, 11], target: [-3.4, 1.2, 0.8] },
+    maxDraw: 18,
     layout: {
       forbidden: { x: -5.1, y: 1.4, z: 2.6, radius: 2.05 },
-      button: { x: 5.2, y: 1.42, z: 0.2, radius: 0.8 },
-      fixtures: fixtureLine({ x: 1.0, z: 0.2, y: 1.42, yaw: Math.PI / 2, count: 5 }),
+      button: { x: -2.0, z: 4.2, radius: 0.8 },
+      fixtures: fixtureLine({ x: -6.2, z: -3.2, y: 0, yaw: 0, count: 3 }),
     },
     orbs: [
-      { id: "orb-1", x: -3.4, y: 3.08, z: -9.2, radius: 0.7 },
-      { id: "orb-2", x: 6.6, y: 1.88, z: 3.5, radius: 0.7 },
-      { id: "orb-3", x: 2.6, y: 0.86, z: 7.6, radius: 0.72 },
+      { id: "orb-1", x: -4.6, z: -1.0, radius: 0.7 },
+      { id: "orb-2", x: -3.0, z: 1.0, radius: 0.7 },
+      { id: "orb-3", x: -1.2, z: 2.4, radius: 0.7 },
     ],
   },
   {
     id: "garden-thrift",
     areaId: FIRST_AREA_ID,
     name: "Thrifty Span",
-    tagline: "Eight tiles to close the gap",
+    tagline: "Ten tiles to close the gap",
     type: "button-press",
     gimmick: "tight",
-    objective: "The west and east stone lines are already set. Spend at most 8 tiles bridging them, then tip onto the east button.",
+    objective: "The west and east stone lines are already set. Bridge them with as few tiles as you can; there are only 10.",
     camera: { pos: [1, 10, 13], target: [0, 1.4, 0.7] },
-    maxDraw: 8,
+    maxDraw: 10,
     layout: {
-      button: { x: 3.55, y: 1.42, z: 0.7, radius: 0.78 },
+      button: { x: 3.55, z: 0.7, radius: 0.78 },
       fixtures: [
         ...fixtureLine({ x: -2.64, z: 0.7, y: 1.42, yaw: Math.PI / 2, count: 3 }),
         ...fixtureLine({ x: 2.0, z: 0.7, y: 1.42, yaw: Math.PI / 2, count: 3 }),
       ],
     },
     orbs: [
-      { id: "orb-1", x: -5.4, y: 1.88, z: -2.6, radius: 0.7 },
-      { id: "orb-2", x: 0.3, y: 1.88, z: 3.6, radius: 0.7 },
-      { id: "orb-3", x: 5.6, y: 1.88, z: -2.6, radius: 0.7 },
+      { id: "orb-1", x: -2.1, z: 0.7, radius: 0.7 },
+      { id: "orb-2", x: -0.8, z: 1.3, radius: 0.7 },
+      { id: "orb-3", x: 2.5, z: 0.7, radius: 0.7 },
     ],
   },
   {
     id: "garden-rail",
     areaId: FIRST_AREA_ID,
     name: "Rail Catch",
-    tagline: "Knock the marble onto the cup button",
+    tagline: "Over the plank and into the marble",
     type: "button-press",
     gimmick: "marble",
-    objective: "Tip the stone line into the marble so it rolls down the rail onto the catch-cup button. Your 9 tiles are for the bonus orbs.",
-    camera: { pos: [9.5, 8.5, 7], target: [0.3, 1.6, 0.4] },
-    maxDraw: 9,
+    objective: "The button is out of reach on foot. Run the wave along the top terrace, over the plank and into the steel marble, and let it roll down the rail onto the button.",
+    camera: { pos: [9.5, 11, 3], target: [-0.8, 1.8, -3.6] },
+    maxDraw: 17,
     layout: {
       button: { x: 0.3, y: 1.5, z: 3.72, radius: 0.9 },
-      fixtures: fixtureLine({ x: 0.3, z: -3.3, y: 0, yaw: 0, count: 2 }),
+      fixtures: fixtureLine({ x: -3.4, z: -9.0, y: 0, yaw: 0, count: 3 }),
     },
     orbs: [
-      { id: "orb-1", x: 0.3, y: 2.35, z: -3.6, radius: 0.7 },
-      { id: "orb-2", x: 4.8, y: 1.88, z: 0.2, radius: 0.7 },
-      { id: "orb-3", x: -3.6, y: 0.86, z: 6.4, radius: 0.72 },
+      { id: "orb-1", x: -3.0, z: -6.4, radius: 0.7 },
+      { id: "orb-2", x: -0.6, z: -5.4, radius: 0.7 },
+      { id: "orb-3", x: 0.3, y: 2.1, z: 0.8, radius: 0.7 },
     ],
   },
 ];
@@ -161,17 +157,21 @@ export const WORLD_LEVELS = {
     tagline: "Bridge stones through the ruin arch",
     type: "button-press",
     gimmick: "bridge",
-    objective: "16 tiles to join the bridge stones to the arch line, then tip a falling tile onto the mesa button in front of the ruin.",
+    objective: "Run the wave down the stone bridge and through the ruin arch. The dark stones under the arch are free: join them instead of drawing past.",
     camera: { pos: [18, 13, 16], target: [5, 1.7, 2.6] },
-    maxDraw: 16,
+    maxDraw: 18,
     layout: {
-      button: { x: 6.15, y: 1.72, z: 1.32, radius: 0.8 },
+      button: { x: 6.15, z: 1.32, radius: 0.8 },
       fixtures: [
-        ...fixtureLine({ x: -3.0, z: 3.8, y: 2.55, yaw: Math.PI / 2, count: 6 }),
-        ...fixtureLine({ x: 6.1, z: 4.18, y: 1.72, yaw: Math.PI, count: 4 }),
+        ...fixtureLine({ x: -3.6, z: 3.8, y: 0, yaw: Math.PI / 2, count: 4 }),
+        ...fixtureLine({ x: 6.1, z: 4.4, y: 0, yaw: Math.PI, count: 5 }),
       ],
     },
-    orbs: SANDBOX_ORBS.desert,
+    orbs: [
+      { id: "orb-1", x: 0.2, z: 3.8, radius: 0.7 },
+      { id: "orb-2", x: 3.6, z: 5.2, radius: 0.7 },
+      { id: "orb-3", x: 6.1, z: 3.4, radius: 0.7 },
+    ],
   },
   alpine: {
     id: "alpine-lake",
@@ -180,14 +180,18 @@ export const WORLD_LEVELS = {
     tagline: "Village stones down to the lake button",
     type: "button-press",
     gimmick: "slope",
-    objective: "18 tiles to carry the cabin stones down the ramp, around the bench, to the frozen-lake button.",
+    objective: "Carry the cabin stones down the snowy ramp and around the bench to the frozen-lake button.",
     camera: { pos: [8, 12, 15], target: [-2.6, 1, 4.6] },
-    maxDraw: 18,
+    maxDraw: 17,
     layout: {
       button: { x: -5.5, z: 8.4, radius: 0.85 },
       fixtures: fixtureLine({ x: -1.8, z: 1.3, y: 0, yaw: 0, count: 3 }),
     },
-    orbs: SANDBOX_ORBS.alpine,
+    orbs: [
+      { id: "orb-1", x: -1.4, z: 4.8, radius: 0.7 },
+      { id: "orb-2", x: -3.6, z: 6.6, radius: 0.7 },
+      { id: "orb-3", x: -3.6, z: 9.6, radius: 0.7 },
+    ],
   },
   harbor: {
     id: "harbor-loft",
@@ -196,14 +200,18 @@ export const WORLD_LEVELS = {
     tagline: "Up the wharf ramp to the loft pad",
     type: "button-press",
     gimmick: "docks",
-    objective: "14 tiles to run the wharf stones up the ramp and across the loft to the warehouse button.",
+    objective: "Run the wharf stones up the ramp and across the loft to the warehouse button.",
     camera: { pos: [18, 14, 6], target: [8, 2, -1] },
-    maxDraw: 14,
+    maxDraw: 18,
     layout: {
       button: { x: 8.4, z: -5.4, radius: 0.85 },
       fixtures: fixtureLine({ x: 8.5, z: 4.0, y: 0, yaw: Math.PI, count: 4 }),
     },
-    orbs: SANDBOX_ORBS.harbor,
+    orbs: [
+      { id: "orb-1", x: 8.0, z: 0.4, radius: 0.7 },
+      { id: "orb-2", x: 9.6, z: -2.8, radius: 0.7 },
+      { id: "orb-3", x: 7.0, z: -3.8, radius: 0.7 },
+    ],
   },
   bloom: {
     id: "bloom-gate",
@@ -212,14 +220,18 @@ export const WORLD_LEVELS = {
     tagline: "Lawn stones to the garden button",
     type: "button-press",
     gimmick: "lawn",
-    objective: "14 tiles to join the lawn stones and slam the garden button.",
+    objective: "Join the lawn stones to the garden button on the far side of the gate.",
     camera: { pos: [16, 12, 18], target: [0, 1.0, 0] },
-    maxDraw: 14,
+    maxDraw: 17,
     layout: {
-      button: { x: 6.4, y: 0.48, z: 3.4, radius: 0.82 },
+      button: { x: 6.4, z: 3.4, radius: 0.82 },
       fixtures: fixtureLine({ x: -4.2, z: 3.4, y: 0.47, yaw: Math.PI / 2, count: 6 }),
     },
-    orbs: SANDBOX_ORBS.bloom,
+    orbs: [
+      { id: "orb-1", x: 0.4, z: 4.4, radius: 0.7 },
+      { id: "orb-2", x: 2.4, z: 2.6, radius: 0.7 },
+      { id: "orb-3", x: 4.6, z: 4.2, radius: 0.7 },
+    ],
   },
 };
 
@@ -228,9 +240,43 @@ export const WORLD_LEVELS = {
  * the newer mechanics:
  *   layout.buttons  - several buttons; every one must be pressed (fork a line)
  *   layout.traps    - red pads; a falling tile landing on one fails the run
+ *   layout.switches - blue pads that free the marble in a tower (layout.tracks)
  *   maxStrokes      - the whole solution must be drawn in this many lines
+ *   ordered         - buttons must go down in the order they are listed
+ *   syncWindow      - every button must go down within this many seconds
+ *   keyOrbs         - the button stays locked until all three orbs are hit
+ * The gold starter is the first fixture unless layout.starter names another.
  */
 export const EXTRA_LEVELS = {
+  garden: [
+    {
+      id: "garden-stones",
+      areaId: "garden",
+      name: "Stepping Stones",
+      tagline: "Hop between the free stone lines",
+      rule: "Stones",
+      type: "button-press",
+      gimmick: "stones",
+      objective: "The dark stone lines are free and carry the wave for you, but you cannot afford to join them all. Pick the right ones to cross the lawn.",
+      camera: { pos: [0, 15, 22], target: [0, 0.4, 9] },
+      maxDraw: 24,
+      layout: {
+        button: { x: 7.2, z: 12.4, radius: 0.8 },
+        fixtures: [
+          ...fixtureLine({ x: -7.8, z: 9.4, y: 0, yaw: Math.PI / 2, count: 3 }),
+          ...fixtureLine({ x: -5.0, z: 6.4, y: 0, yaw: Math.PI / 2, count: 6 }),
+          ...fixtureLine({ x: -0.8, z: 8.0, y: 0, yaw: 0.9, count: 6 }),
+          ...fixtureLine({ x: -5.6, z: 12.2, y: 0, yaw: Math.PI / 2, count: 5 }),
+          ...fixtureLine({ x: 5.8, z: 7.4, y: 0, yaw: 0, count: 5 }),
+        ],
+      },
+      orbs: [
+        { id: "orb-1", x: -3.6, z: 6.4, radius: 0.7 },
+        { id: "orb-2", x: 0.4, z: 9.0, radius: 0.7 },
+        { id: "orb-3", x: 4.4, z: 11.4, radius: 0.7 },
+      ],
+    },
+  ],
   desert: [
     {
       id: "desert-twin",
@@ -242,7 +288,7 @@ export const EXTRA_LEVELS = {
       gimmick: "twin",
       objective: "Two wells, two buttons. The stone line runs into a ruin wall: fork your tiles around both sides so a falling tile lands on each button.",
       camera: { pos: [3.5, 13, -1.5], target: [-3.4, 0.6, -8.6] },
-      maxDraw: 17,
+      maxDraw: 18,
       layout: {
         buttons: [
           { x: -5.6, z: -6.6, radius: 0.8 },
@@ -264,22 +310,24 @@ export const EXTRA_LEVELS = {
       rule: "Traps",
       type: "button-press",
       gimmick: "traps",
-      objective: "Red pads are traps: if a falling tile lands on one, the run fails. Weave around them across the high mesa to the button.",
+      objective: "Red pads are traps: one falling tile on them ends the run. Weave between the two trap walls to the button.",
       camera: { pos: [-1.5, 14, 10.5], target: [-6.6, 2.5, 2.8] },
       maxDraw: 20,
       layout: {
-        button: { x: -4.4, z: 1.2, radius: 0.8 },
+        button: { x: -2.6, z: 1.2, radius: 0.8 },
         traps: [
-          { x: -6.6, z: 1.2, radius: 0.75 },
-          { x: -6.6, z: 2.9, radius: 0.75 },
+          { x: -8.0, z: 0.9, radius: 0.75 },
+          { x: -6.0, z: 3.0, radius: 0.75 },
+          { x: -6.0, z: 4.7, radius: 0.75 },
+          { x: -4.0, z: 0.9, radius: 0.75 },
         ],
         fixtures: fixtureLine({ x: -10.6, z: 1.2, y: 0, yaw: Math.PI / 2, count: 3 }),
       },
       orbs: [
-        { id: "orb-1", x: -7.6, z: 3.0, radius: 0.7 },
-        { id: "orb-2", x: -6.0, z: 4.4, radius: 0.7 },
-        { id: "orb-3", x: -3.0, z: 6.6, radius: 0.7 },
-      ],
+      { id: "orb-1", x: -8.6, z: 2.6, radius: 0.7 },
+      { id: "orb-2", x: -6.0, z: 1.2, radius: 0.7 },
+      { id: "orb-3", x: -4.0, z: 3.0, radius: 0.7 },
+    ],
     },
     {
       id: "desert-tower",
@@ -299,10 +347,10 @@ export const EXTRA_LEVELS = {
         fixtures: fixtureLine({ x: 4.0, z: -6.4, y: 0, yaw: Math.PI / 2, count: 3 }),
       },
       orbs: [
-        { id: "orb-1", x: 6.4, z: -6.4, radius: 0.7 },
-        { id: "orb-2", x: 4.0, z: -11.4, radius: 0.7 },
-        { id: "orb-3", x: 10.2, z: -11.4, radius: 0.7 },
-      ],
+      { id: "orb-1", x: 6.4, z: -6.4, radius: 0.7 },
+      { id: "orb-2", x: 7.5, y: 2.9, z: -11.4, radius: 0.7 },
+      { id: "orb-3", x: 4.0, z: -11.4, radius: 0.7 },
+    ],
     },
     {
       id: "desert-relay",
@@ -327,6 +375,32 @@ export const EXTRA_LEVELS = {
         { id: "orb-3", x: -1.0, z: -11.0, radius: 0.7 },
       ],
     },
+    {
+      id: "desert-order",
+      areaId: "desert",
+      name: "Three Wells",
+      tagline: "One, two, three, and in that order",
+      rule: "In order",
+      type: "button-press",
+      gimmick: "order",
+      ordered: true,
+      objective: "The wells must go down in order: 1, then 2, then 3. The wave takes time to travel, so a longer branch arrives later.",
+      camera: { pos: [-6, 16, 14], target: [-6.4, 2.4, 4.6] },
+      maxDraw: 32,
+      layout: {
+        buttons: [
+          { x: -8.4, z: 7.6, radius: 0.8 },
+          { x: -4.6, z: 3.4, radius: 0.8 },
+          { x: -9.8, z: 3.0, radius: 0.8 },
+        ],
+        fixtures: fixtureLine({ x: -2.4, z: 8.2, y: 0, yaw: -Math.PI / 2, count: 3 }),
+      },
+      orbs: [
+        { id: "orb-1", x: -5.8, z: 7.8, radius: 0.7 },
+        { id: "orb-2", x: -6.6, z: 5.0, radius: 0.7 },
+        { id: "orb-3", x: -7.4, z: 1.4, radius: 0.7 },
+      ],
+    },
   ],
   alpine: [
     {
@@ -339,7 +413,7 @@ export const EXTRA_LEVELS = {
       gimmick: "twin",
       objective: "Both lake buttons must go down. Fork the wave from the stone line: one branch west to the snowman, one around the bench.",
       camera: { pos: [-0.5, 12, 15.5], target: [-5.5, 0.4, 7.6] },
-      maxDraw: 17,
+      maxDraw: 20,
       layout: {
         buttons: [
           { x: -8.4, z: 8.4, radius: 0.8 },
@@ -348,10 +422,10 @@ export const EXTRA_LEVELS = {
         fixtures: fixtureLine({ x: -5.5, z: 4.6, y: 0, yaw: 0, count: 3 }),
       },
       orbs: [
-        { id: "orb-1", x: -6.9, z: 6.9, radius: 0.7 },
-        { id: "orb-2", x: -4.0, z: 8.4, radius: 0.7 },
-        { id: "orb-3", x: -10.0, z: 5.8, radius: 0.7 },
-      ],
+      { id: "orb-1", x: -6.9, z: 6.9, radius: 0.7 },
+      { id: "orb-2", x: -4.0, z: 8.4, radius: 0.7 },
+      { id: "orb-3", x: -7.2, z: 9.6, radius: 0.7 },
+    ],
     },
     {
       id: "alpine-run",
@@ -364,15 +438,63 @@ export const EXTRA_LEVELS = {
       maxStrokes: 1,
       objective: "One stroke only. Draw a single continuous line from the village stones, up the ramp and across the top platform to the button by the cabin.",
       camera: { pos: [14, 13, 4], target: [4, 2, -3.6] },
-      maxDraw: 24,
+      maxDraw: 25,
       layout: {
         button: { x: 6.6, z: -7.6, radius: 0.8 },
         fixtures: fixtureLine({ x: 5.6, z: 1.2, y: 0, yaw: -Math.PI / 2, count: 3 }),
       },
       orbs: [
-        { id: "orb-1", x: 3.2, z: 0.4, radius: 0.7 },
-        { id: "orb-2", x: 3.0, z: -4.0, radius: 0.7 },
-        { id: "orb-3", x: 8.8, z: -9.8, radius: 0.7 },
+      { id: "orb-1", x: 3.6, z: 0.0, radius: 0.7 },
+      { id: "orb-2", x: 2.2, z: -4.4, radius: 0.7 },
+      { id: "orb-3", x: 4.6, z: -6.8, radius: 0.7 },
+    ],
+    },
+    {
+      id: "alpine-sync",
+      areaId: "alpine",
+      name: "Echo Bells",
+      tagline: "Two bells, one ring",
+      rule: "In sync",
+      type: "button-press",
+      gimmick: "sync",
+      syncWindow: 0.4,
+      objective: "Both bells must go down almost together. One is much closer, so give its branch a detour until the two arrive at the same time.",
+      camera: { pos: [-5, 13, 17], target: [-5.6, 0.4, 7.8] },
+      maxDraw: 24,
+      layout: {
+        buttons: [
+          { x: -9.6, z: 8.2, radius: 0.8 },
+          { x: -3.0, z: 6.2, radius: 0.8 },
+        ],
+        fixtures: fixtureLine({ x: -5.5, z: 4.4, y: 0, yaw: 0, count: 3 }),
+      },
+      orbs: [
+        { id: "orb-1", x: -7.4, z: 6.8, radius: 0.7 },
+        { id: "orb-2", x: -5.4, z: 7.2, radius: 0.7 },
+        { id: "orb-3", x: -4.6, z: 9.0, radius: 0.7 },
+      ],
+    },
+    {
+      id: "alpine-avalanche",
+      areaId: "alpine",
+      name: "Avalanche",
+      tagline: "Send a marble down the mountain",
+      rule: "Marble",
+      type: "button-press",
+      gimmick: "tower",
+      objective: "The village button is far below. Hit the blue switch to drop the marble down its tower and along the ramp, then catch it at the bottom with a line that carries on to the button.",
+      camera: { pos: [-9, 14, 8], target: [2, 1.8, -3.4] },
+      maxDraw: 22,
+      layout: {
+        button: { x: -4.8, z: 1.9, radius: 0.8 },
+        switches: [{ x: 5.6, z: -7.2, radius: 0.75 }],
+        tracks: [{ x: 3.0, z: -9.4, yaw: 0, levels: 3 }],
+        fixtures: fixtureLine({ x: 9.4, z: -7.2, y: 0, yaw: -Math.PI / 2, count: 3 }),
+      },
+      orbs: [
+        { id: "orb-1", x: 2.0, z: -5.8, radius: 0.7 },
+        { id: "orb-2", x: 0.4, z: 0.4, radius: 0.7 },
+        { id: "orb-3", x: -2.0, z: 2.0, radius: 0.7 },
       ],
     },
   ],
@@ -387,7 +509,7 @@ export const EXTRA_LEVELS = {
       gimmick: "traps",
       objective: "Three trap pads guard the dock. Bend your line around them and tip a falling tile onto the button by the water.",
       camera: { pos: [-2, 13, 15], target: [-3.4, 0.6, 4.4] },
-      maxDraw: 23,
+      maxDraw: 26,
       layout: {
         button: { x: 2.6, z: 4.4, radius: 0.8 },
         traps: [
@@ -413,7 +535,7 @@ export const EXTRA_LEVELS = {
       gimmick: "twin",
       objective: "Press both loading pads on the upper wharf. Split the wave where the stone line ends: one branch east, one north past the barrel.",
       camera: { pos: [15, 12, 11], target: [8, 1.5, 2.6] },
-      maxDraw: 19,
+      maxDraw: 18,
       layout: {
         buttons: [
           { x: 10.6, z: 3.2, radius: 0.8 },
@@ -425,6 +547,57 @@ export const EXTRA_LEVELS = {
         { id: "orb-1", x: 8.0, z: 2.6, radius: 0.7 },
         { id: "orb-2", x: 7.0, z: 4.4, radius: 0.7 },
         { id: "orb-3", x: 11.4, z: 1.4, radius: 0.7 },
+      ],
+    },
+    {
+      id: "harbor-keys",
+      areaId: "harbor",
+      name: "Night Cargo",
+      tagline: "Every orb is a key",
+      rule: "Key orbs",
+      type: "button-press",
+      gimmick: "keys",
+      keyOrbs: true,
+      objective: "The button is locked until the wave has hit all three orbs. Any order will do, and branches count.",
+      camera: { pos: [-3, 14, 18], target: [-3, 0.6, 4.2] },
+      maxDraw: 32,
+      layout: {
+        button: { x: 2.4, z: 6.8, radius: 0.8 },
+        fixtures: fixtureLine({ x: -9.6, z: 4.2, y: 0, yaw: Math.PI / 2, count: 3 }),
+      },
+      orbs: [
+        { id: "orb-1", x: -6.2, z: 2.0, radius: 0.7 },
+        { id: "orb-2", x: -3.0, z: 6.6, radius: 0.7 },
+        { id: "orb-3", x: -0.4, z: 3.2, radius: 0.7 },
+      ],
+    },
+    {
+      id: "harbor-relay",
+      areaId: "harbor",
+      name: "Double Drop",
+      tagline: "One marble sets off the next",
+      rule: "Marble",
+      type: "button-press",
+      gimmick: "tower",
+      objective: "Two towers in a chain. Tip onto the first switch, catch that marble below the wharf, and use it to throw the second switch.",
+      camera: { pos: [16, 14, 13], target: [2.4, 0.8, 2.6] },
+      maxDraw: 15,
+      layout: {
+        button: { x: -7.4, z: 0.6, radius: 0.8 },
+        switches: [
+          { x: 8.6, z: 3.6, radius: 0.75, track: 0 },
+          { x: 0.0, z: 3.6, radius: 0.75, track: 1 },
+        ],
+        tracks: [
+          { x: 8.2, z: 6.4, yaw: Math.PI / 2, levels: 4 },
+          { x: -3.6, z: 0.6, yaw: Math.PI / 2, levels: 4 },
+        ],
+        fixtures: fixtureLine({ x: 12.4, z: 3.0, y: 0, yaw: -Math.PI / 2, count: 3 }),
+      },
+      orbs: [
+        { id: "orb-1", x: 10.4, z: 3.0, radius: 0.7 },
+        { id: "orb-2", x: 5.0, z: 6.4, radius: 0.7 },
+        { id: "orb-3", x: -5.9, z: 0.6, radius: 0.7 },
       ],
     },
   ],
@@ -439,7 +612,7 @@ export const EXTRA_LEVELS = {
       gimmick: "twin",
       objective: "Two garden pads on either side of the gate. Fork your line from the stone tiles so both go down.",
       camera: { pos: [0, 13, 14], target: [0, 0.5, 4] },
-      maxDraw: 23,
+      maxDraw: 26,
       layout: {
         buttons: [
           { x: -4.0, z: 1.6, radius: 0.8 },
@@ -464,7 +637,7 @@ export const EXTRA_LEVELS = {
       maxStrokes: 1,
       objective: "One stroke only. Sweep a single line across the upper terrace, down the ramp and onto the lawn button.",
       camera: { pos: [15, 13, 6], target: [6.4, 0.9, -3] },
-      maxDraw: 22,
+      maxDraw: 24,
       layout: {
         button: { x: 4.8, z: 2.8, radius: 0.8 },
         fixtures: fixtureLine({ x: 10.2, z: -5.0, y: 0, yaw: -Math.PI / 2, count: 3 }),
@@ -475,12 +648,65 @@ export const EXTRA_LEVELS = {
         { id: "orb-3", x: 8.0, z: -6.6, radius: 0.7 },
       ],
     },
+    {
+      id: "bloom-order",
+      areaId: "bloom",
+      name: "Petal Order",
+      tagline: "Count the flowers down",
+      rule: "In order",
+      type: "button-press",
+      gimmick: "order",
+      ordered: true,
+      objective: "Press the pads in order: 1, 2, 3. Number 3 is the closest to the start, so do not let the wave get there first.",
+      camera: { pos: [-4, 14, 16], target: [-4.4, 0.4, 3] },
+      maxDraw: 30,
+      layout: {
+        buttons: [
+          { x: -4.0, z: 0.6, radius: 0.8 },
+          { x: -1.4, z: 4.4, radius: 0.8 },
+          { x: -7.4, z: 4.4, radius: 0.8 },
+        ],
+        fixtures: fixtureLine({ x: -8.6, z: -1.2, y: 0, yaw: 0, count: 3 }),
+      },
+      orbs: [
+        { id: "orb-1", x: -6.6, z: 0.0, radius: 0.7 },
+        { id: "orb-2", x: -3.3, z: 2.3, radius: 0.7 },
+        { id: "orb-3", x: -5.4, z: 4.2, radius: 0.7 },
+      ],
+    },
+    {
+      id: "bloom-stones",
+      areaId: "bloom",
+      name: "Garden Path",
+      tagline: "From the far terrace to the last flower",
+      rule: "Stones",
+      type: "button-press",
+      gimmick: "stones",
+      objective: "A long way across three lawns. Lean on the free stone lines, and leave the ones that lead you astray.",
+      camera: { pos: [2, 18, 20], target: [-1, 0.4, 0.4] },
+      maxDraw: 30,
+      layout: {
+        button: { x: 7.6, z: 5.2, radius: 0.8 },
+        fixtures: [
+          ...fixtureLine({ x: -9.4, z: -6.0, y: 0, yaw: Math.PI / 2, count: 3 }),
+          ...fixtureLine({ x: -4.4, z: -0.4, y: 0, yaw: 0.9, count: 6 }),
+          ...fixtureLine({ x: 1.2, z: 3.8, y: 0, yaw: Math.PI / 2, count: 6 }),
+          ...fixtureLine({ x: -7.8, z: 2.0, y: 0, yaw: 0, count: 6 }),
+          ...fixtureLine({ x: 0.6, z: 6.6, y: 0, yaw: Math.PI / 2, count: 5 }),
+        ],
+      },
+      orbs: [
+        { id: "orb-1", x: -5.4, z: -3.4, radius: 0.7 },
+        { id: "orb-2", x: -0.6, z: 2.6, radius: 0.7 },
+        { id: "orb-3", x: 5.4, z: 4.4, radius: 0.7 },
+      ],
+    },
   ],
 };
 
 /** Every area's puzzles, in play order. */
 export const AREA_PUZZLES = {
-  [FIRST_AREA_ID]: GARDEN_SUBLEVELS,
+  [FIRST_AREA_ID]: [...GARDEN_SUBLEVELS, ...EXTRA_LEVELS[FIRST_AREA_ID]],
   ...Object.fromEntries(
     Object.entries(WORLD_LEVELS).map(([areaId, first]) => [areaId, [first, ...(EXTRA_LEVELS[areaId] || [])]]),
   ),
@@ -554,6 +780,12 @@ export function evaluatePuzzle(puzzleId, snapshot) {
     }
     if (snapshot?.trapTriggered) {
       return { success: false, reason: "trap-touched" };
+    }
+    if (snapshot?.orderBroken) {
+      return { success: false, reason: "wrong-order" };
+    }
+    if (snapshot?.syncBroken) {
+      return { success: false, reason: "out-of-sync" };
     }
     const pressed = Boolean(snapshot?.buttonPressed);
     return { success: pressed, reason: pressed ? "button-complete" : "button-miss" };
